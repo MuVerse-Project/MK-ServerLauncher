@@ -9,6 +9,7 @@ import me.mucloud.application.mk.serverlauncher.muenv.MuEnvironmentService
 import me.mucloud.application.mk.serverlauncher.mupacket.api.MuPacket2Core
 import me.mucloud.application.mk.serverlauncher.mupacket.api.MuPacketInfo
 import me.mucloud.application.mk.serverlauncher.muserver.MCJEServer
+import me.mucloud.application.mk.serverlauncher.muserver.ServerPool
 import java.io.File
 
 val createMuServerPacketInfo: MuPacketInfo<CreateMuServerPacket> = object: MuPacketInfo<CreateMuServerPacket>, MuPacket2Core{
@@ -18,14 +19,35 @@ val createMuServerPacketInfo: MuPacketInfo<CreateMuServerPacket> = object: MuPac
         data: JsonObject,
         cid: Long
     ): CreateMuServerPacket {
-        val valid = all(data.has("MSI"), data.has("MSSC"))
-        if(valid){
-            val msi = Json.decodeFromString<MCJEServer.Info>(data["MSI"].asString)
-            val mssc = Json.decodeFromString<MCJEServer.StartupConfig>(data["MSSC"].asString)
-            return CreateMuServerPacket(MCJEServer(msi, mssc), cid)
-        }else{
-            throw UnsupportedOperationException("Do not read MP_DATA from MuPacket")
-        }
+        require(all(data.has("MSI"), data.has("MSSC"))) { "Invalid create packet >> MSI or MSSC is missing" }
+        val msiJson = data["MSI"].asJsonObject
+        val msscJson = data["MSSC"].asJsonObject
+
+        val typeId = msiJson["type"].asString
+        val typeResult = ServerPool.getType(typeId)
+        require(typeResult.isOk) { "Unknown server type: $typeId" }
+
+        val envName = msiJson["env"].asString
+        val envResult = EnvPool.getEnv(envName)
+        require(envResult.isOk) { "The MuEnvironment $envName is invalid" }
+
+        val mssc = MCJEServer.StartupConfig(
+            minMemory = msscJson["minMemory"].asInt,
+            maxMemory = msscJson["maxMemory"].asInt,
+            hasGui = msscJson.get("hasGui")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
+            jvmFlag = msscJson.get("jvmFlags")?.takeIf { !it.isJsonNull }?.asString ?: "",
+            port = msscJson["port"].asInt,
+        )
+        val msi = MCJEServer.Info(
+            msid = msiJson.get("msid")?.takeIf { !it.isJsonNull && it.asString.isNotBlank() }?.asString
+                ?: ServerPool.randomMSID(),
+            name = msiJson["name"].asString,
+            version = msiJson["version"].asString,
+            type = typeResult.value!!,
+            desc = msiJson.get("desc")?.takeIf { !it.isJsonNull }?.asString ?: "",
+            env = envResult.value!!,
+        )
+        return CreateMuServerPacket(MCJEServer(msi, mssc), cid)
     }
 }
 

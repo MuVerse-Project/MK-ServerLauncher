@@ -1,6 +1,7 @@
 import {MuHttpClient} from "@/api/MuCoreConnector.ts";
 import {type MuPacket} from "@/api/mupacket/MuPacket.ts";
 import {MuMsgPacket} from "@/custom/api/MuMsgPacket.ts";
+import {type CreateMuServerPacket_MPDataDefinition, CreateMuServerPacket} from "@/custom/api/MuServerPacket.ts";
 import {ref} from "vue";
 
 /** 服务器状态码，与后端 ServerStatus 一一对应 */
@@ -46,35 +47,59 @@ export const statusLabel = (code?: number): string =>
 export const statusColor = (code?: number): string =>
     code === undefined ? "text-muted-foreground" : (STATUS_COLOR[code] ?? "text-muted-foreground");
 
-/** 后端 MCJEServer 序列化后的形状（只取前端用得到的字段） */
+/**
+ * mucore.muserver:list 的一项。
+ *
+ * 字段照 MuPacketAPI 文档：`{ msid, name, desc, version, type, env, port, status }`，
+ * 后端由 `MCJEServerAdapter` 直接摊平输出，不再有 msi / mssc 这一层。
+ */
 export interface MuServer {
-    msi: {
-        msid: string;
-        name: string;
-        version: string;
-        desc: string;
-        port: number;
-        env?: { name?: string; path?: string };
-        type?: { id?: string; name?: string };
-        msl?: string;
-    };
-    mssc?: {
-        minMemory: number;
-        maxMemory: number;
-        hasGui: boolean;
-        jvmFlag?: string;
-    };
-    mss?: number;
+    msid: string
+    name: string
+    desc: string
+    version: string
+    type: string
+    env: string
+    port: number
+    status: number
+}
+
+/** availableType 返回的服务器类型条目 */
+export interface MuServerType {
+    ID: string
+    NAME: string
+    DESC: string
 }
 
 export const MuServerList = ref<MuServer[]>([]);
 
-/** 拉取服务器列表；后端返回整份 MCJEServer 序列化数组 */
+const dataOf = <T>(packet: unknown): T | undefined =>
+    (packet as { MP_DATA?: T } | undefined)?.MP_DATA;
+
+/** 拉取服务器列表；MP_DATA 直接是服务器数组 */
 export const refreshMuServerList = () =>
     MuHttpClient.get<Object>("api/v1/server/list").then((r) => {
-        const mpJson = r as MuPacket;
-        MuServerList.value = ((mpJson.MP_DATA as unknown as MuServer[]) ?? []);
+        const data = dataOf<MuServer[]>((r as unknown) as MuPacket);
+        MuServerList.value = Array.isArray(data) ? data : [];
         return MuServerList.value;
+    });
+
+/**
+ * 拉取可用的服务器类型。
+ *
+ * 这条接口回的是 `mucore.internal:msg`，类型表被塞在 `msg` 里当字符串，
+ * 所以还要再 JSON.parse 一次。
+ */
+export const fetchMuServerTypes = (): Promise<MuServerType[]> =>
+    MuHttpClient.get<MuMsgPacket>("api/v1/server/availableType").then((r) => {
+        const msg = dataOf<{ type?: string; msg?: string }>(r);
+        if (!msg || msg.type !== "OK" || !msg.msg) return [] as MuServerType[];
+        try {
+            const parsed = JSON.parse(msg.msg);
+            return Array.isArray(parsed) ? parsed as MuServerType[] : [];
+        } catch {
+            return [] as MuServerType[];
+        }
     });
 
 /** 启动服务器 */
@@ -84,11 +109,17 @@ export const startMuServer = (msid: string) =>
 
 /** 停止服务器；enforce=true 走 forcestop（强制关闭） */
 export const stopMuServer = (msid: string, enforce = false) =>
-     MuHttpClient.get<MuPacket>(
+    MuHttpClient.get<MuPacket>(
         `api/v1/server/${enforce ? "forcestop" : "stop"}/${encodeURIComponent(msid)}`
     ).finally(() => refreshMuServerList());
 
 /** 删除服务器记录 */
 export const deleteMuServer = (msid: string) =>
     MuHttpClient.get<MuMsgPacket>(`api/v1/server/delete/${encodeURIComponent(msid)}`)
+        .finally(() => refreshMuServerList());
+
+/** 新建服务器；回包 type 为 OK 才算成功 */
+export const createMuServer = (data: CreateMuServerPacket_MPDataDefinition): Promise<boolean> =>
+    MuHttpClient.post<MuMsgPacket>("api/v1/server/create", CreateMuServerPacket.create(data))
+        .then((r) => dataOf<{ type?: string }>(r)?.type === "OK")
         .finally(() => refreshMuServerList());

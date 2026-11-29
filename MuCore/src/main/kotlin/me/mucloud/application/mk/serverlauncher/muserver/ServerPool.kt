@@ -38,7 +38,7 @@ object ServerPool {
     }
 
     fun importMuServer(ms: MCJEServer): MuStateResult{
-        val callback = validate(ms.msi)
+        val callback = validate(ms)
         if(!callback.isOk) return MuStateResult(false, "MCJEServer is invalid: ${callback.msg}")
         Pool.add(ms)
         return MuStateResult.OK
@@ -51,10 +51,12 @@ object ServerPool {
         return MuStateResult.OK
     }
 
-    fun validate(msi: MCJEServer.Info): MuStateResult {
+    fun validate(ms: MCJEServer): MuStateResult {
+        val msi = ms.msi
+        val port = ms.mssc.port
         val hasSameName: Boolean = Pool.find { msi.name == it.msi.name } != null
         val hasSameLocation: Boolean = Pool.find { msi.msl == it.msi.msl } != null
-        val hasSamePort: Boolean = Pool.find { msi.port == it.msi.port } != null
+        val hasSamePort: Boolean = Pool.find { port == it.mssc.port } != null
 
         return MuStateResult(
             //He:🤷‍♂️
@@ -62,7 +64,7 @@ object ServerPool {
             when{
                 hasSameName -> "Server name has already exists: ${msi.name}"
                 hasSameLocation -> "Server location has already exists: ${msi.msl}"
-                hasSamePort -> "Port has already exists: ${msi.port}"
+                hasSamePort -> "Port has already exists: ${port}"
                 else -> null
             }
         )

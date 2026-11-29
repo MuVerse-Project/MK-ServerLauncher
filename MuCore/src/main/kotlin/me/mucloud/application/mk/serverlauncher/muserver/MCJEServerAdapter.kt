@@ -13,10 +13,11 @@ object MCJEServerAdapter: JsonSerializer<MCJEServer> {
             val targetMSS = s.mss
             addProperty("msid", targetMSI.msid)
             addProperty("name", targetMSI.name)
-            addProperty("desc", targetMSI.name)
+            addProperty("desc", targetMSI.desc)
             addProperty("version", targetMSI.version)
             addProperty("type", targetMSI.type.id)
             addProperty("env", targetMSI.env.name)
+            addProperty("port", s.mssc.port)
             addProperty("status", targetMSS.code)
         }
 }

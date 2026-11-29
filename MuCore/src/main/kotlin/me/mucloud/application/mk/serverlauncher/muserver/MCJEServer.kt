@@ -408,10 +408,8 @@ class MCJEServer(
         @Contextual val type: MCJEServerType,
         var desc: String,
         @Contextual var env: JavaEnvironment,
-        var port: Int,
         @Contextual val msl: File = MuCoreMini.getMuCoreConfig().getServerFolder().resolve(name)
-    ){init { require(port in 1..65535){"Port must be between 1 and 65535"} } }
-    //He:后续可以添加试错或在前端解决，先抛异常
+    )
 
     @Serializable
     data class MuServerProcessLck(
@@ -425,7 +423,14 @@ class MCJEServer(
         val maxMemory: Int,
         val hasGui: Boolean = false,
         val jvmFlag: String = "",
+        var port: Int,
     ){
+
+        init {
+            //HeZhijun Fix:后续可以添加试错或在前端解决，先抛异常
+            check(port in 1..65535){"Port must be between 1 and 65535"}
+        }
+
         override fun toString(): String = StringBuilder().apply {
             append(" -Xms${minMemory}M")
             append(" -Xmx${maxMemory}M")

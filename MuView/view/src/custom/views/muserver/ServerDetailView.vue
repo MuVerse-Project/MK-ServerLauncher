@@ -17,7 +17,7 @@ const route = useRoute();
 const router = useRouter();
 const msid = String(route.params.msid || "");
 
-const server = computed(() => MuServerList.value.find((s) => s.msi?.msid === msid));
+const server = computed(() => MuServerList.value.find((s) => s.msid === msid));
 
 interface LogLine {
   lvl: string;
@@ -49,6 +49,12 @@ const scrollToBottom = async () => {
   if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight;
 };
 
+/**
+ * 轮询 WS 收到的最新包。
+ *
+ * `mucore.muserver:status` 的 MP_DATA 是 `{ MS_ID, MS_OP: number }`；
+ * `mucore.muserver:console.log` 的 MS_OP 才是 `{ lvl, msg }`。
+ */
 const poll = () => {
   if (!ws) return;
   const raw: any = ws.getMsg();
@@ -56,20 +62,20 @@ const poll = () => {
   const data = raw.MP_DATA;
   if (!data) return;
   const op = data.MS_OP;
-  if (!op) return;
-  if (typeof op.MSS === "number") {
-    if (server.value) server.value.mss = op.MSS;
-  } else if (typeof op.msg === "string") {
+  if (op === undefined || op === null) return;
+  if (typeof op === "number") {
+    if (server.value) server.value.status = op;
+  } else if (typeof op === "object" && typeof op.msg === "string") {
     pushLog(String(op.lvl ?? "INFO"), op.msg);
     scrollToBottom();
   }
 };
 
 const isRunning = computed(() => {
-  const c = server.value?.mss;
+  const c = server.value?.status;
   return c === ServerStatusCode.RUNNING || c === ServerStatusCode.STARTING;
 });
-const isStopped = computed(() => server.value?.mss === ServerStatusCode.STOPPED);
+const isStopped = computed(() => server.value?.status === ServerStatusCode.STOPPED);
 
 const onStart = () => startMuServer(msid);
 const onStop = () => stopMuServer(msid, false);
@@ -97,10 +103,10 @@ onUnmounted(() => {
     <div class="flex items-center gap-3 flex-wrap">
       <Button variant="ghost" size="sm" @click="goBack">← 返回列表</Button>
       <blockquote class="border-l-2 border-black dark:border-white pl-3 font-bold">
-        {{ server?.msi?.name || msid }}
+        {{ server?.name || msid }}
       </blockquote>
-      <span v-if="server" :class="['font-medium', statusColor(server.mss)]">
-        {{ statusLabel(server.mss) }}
+      <span v-if="server" :class="['font-medium', statusColor(server.status)]">
+        {{ statusLabel(server.status) }}
       </span>
       <div class="ml-auto flex gap-2">
         <Button size="sm" variant="outline" :disabled="!isStopped" @click="onStart">启动</Button>
@@ -112,22 +118,19 @@ onUnmounted(() => {
     <div v-if="server" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
       <div class="rounded-md border p-3">
         <div class="text-xs text-muted-foreground">版本</div>
-        <div class="font-medium">{{ server.msi.version }}</div>
+        <div class="font-medium">{{ server.version }}</div>
       </div>
       <div class="rounded-md border p-3">
         <div class="text-xs text-muted-foreground">端口</div>
-        <div class="font-medium">{{ server.msi.port }}</div>
+        <div class="font-medium">{{ server.port }}</div>
+      </div>
+      <div class="rounded-md border p-3">
+        <div class="text-xs text-muted-foreground">类型</div>
+        <div class="font-medium">{{ server.type }}</div>
       </div>
       <div class="rounded-md border p-3">
         <div class="text-xs text-muted-foreground">Java 环境</div>
-        <div class="font-medium">{{ server.msi.env?.name || "-" }}</div>
-      </div>
-      <div class="rounded-md border p-3">
-        <div class="text-xs text-muted-foreground">内存</div>
-        <div class="font-medium">
-          <template v-if="server.mssc">{{ server.mssc.minMemory }} - {{ server.mssc.maxMemory }} MB</template>
-          <template v-else>-</template>
-        </div>
+        <div class="font-medium">{{ server.env || "-" }}</div>
       </div>
     </div>
 
