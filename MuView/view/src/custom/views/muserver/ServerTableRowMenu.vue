@@ -10,6 +10,7 @@ import {
   DialogTrigger
 } from "@shadcn/dialog";
 import {useRouter} from "vue-router";
+import {useI18n} from "vue-i18n";
 import {deleteMuServer, startMuServer, stopMuServer} from "@view/muserver/server.ts";
 
 const props = defineProps<{
@@ -17,6 +18,8 @@ const props = defineProps<{
   running: boolean
   stopped: boolean
 }>()
+
+const {t} = useI18n()
 
 const onStart = () => {
   if (!props.stopped) return
@@ -38,28 +41,34 @@ const onDetail = () => router.push(`/server/${encodeURIComponent(props.msid)}`)
 
 <template>
   <div class="flex flex-row gap-2 justify-end items-center">
-    <Button variant="ghost" size="sm" @click="onDetail">详情</Button>
-    <Button variant="outline" size="sm" :disabled="!props.stopped" @click="onStart">启动</Button>
-    <Button variant="outline" size="sm" :disabled="!props.running" @click="onStop">停止</Button>
-    <Button variant="ghost" size="sm" @click="onForceStop">强制关闭</Button>
+    <Button variant="ghost" size="sm" @click="onDetail">{{ t("muserver.rowMenu.detail") }}</Button>
+    <Button variant="outline" size="sm" :disabled="!props.stopped" @click="onStart">
+      {{ t("muserver.rowMenu.start") }}
+    </Button>
+    <Button variant="outline" size="sm" :disabled="!props.running" @click="onStop">
+      {{ t("muserver.rowMenu.stop") }}
+    </Button>
+    <Button variant="ghost" size="sm" @click="onForceStop">{{ t("muserver.rowMenu.forceStop") }}</Button>
 
     <Dialog>
       <DialogTrigger as-child>
         <Button variant="ghost" size="sm" class="text-red-600" :disabled="!props.stopped">
-          删除
+          {{ t("muserver.rowMenu.delete") }}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>确认删除</DialogTitle>
+          <DialogTitle>{{ t("muserver.rowMenu.deleteTitle") }}</DialogTitle>
         </DialogHeader>
-        <span>确定要删除这个服务器吗？文件不会一并删掉，但记录会从列表里移除。</span>
+        <span>{{ t("muserver.rowMenu.deleteDesc") }}</span>
         <DialogFooter>
           <DialogClose>
-            <Button variant="outline">取消</Button>
+            <Button variant="outline">{{ t("muserver.rowMenu.cancel") }}</Button>
           </DialogClose>
           <DialogClose>
-            <Button variant="destructive" @click="deleteMuServer(props.msid)">删除</Button>
+            <Button variant="destructive" @click="deleteMuServer(props.msid)">
+              {{ t("muserver.rowMenu.confirm") }}
+            </Button>
           </DialogClose>
         </DialogFooter>
       </DialogContent>

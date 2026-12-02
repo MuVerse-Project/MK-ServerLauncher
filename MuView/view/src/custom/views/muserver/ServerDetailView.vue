@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed, nextTick, onMounted, onUnmounted, ref} from "vue";
 import {useRoute, useRouter} from "vue-router";
+import {useI18n} from "vue-i18n";
 import {Button} from "@shadcn/button";
 import {MuWSConnection} from "@/api/MuCoreConnector.ts";
 import {
@@ -9,10 +10,11 @@ import {
   ServerStatusCode,
   startMuServer,
   statusColor,
-  statusLabel,
+  statusKey,
   stopMuServer,
 } from "@view/muserver/server.ts";
 
+const {t} = useI18n()
 const route = useRoute();
 const router = useRouter();
 const msid = String(route.params.msid || "");
@@ -101,51 +103,51 @@ onUnmounted(() => {
 <template>
   <div class="flex flex-col gap-5 w-full">
     <div class="flex items-center gap-3 flex-wrap">
-      <Button variant="ghost" size="sm" @click="goBack">← 返回列表</Button>
+      <Button variant="ghost" size="sm" @click="goBack">{{ t("muserver.detail.back") }}</Button>
       <blockquote class="border-l-2 border-black dark:border-white pl-3 font-bold">
         {{ server?.name || msid }}
       </blockquote>
       <span v-if="server" :class="['font-medium', statusColor(server.status)]">
-        {{ statusLabel(server.status) }}
+        {{ statusKey(server.status) ? t(statusKey(server.status)) : "-" }}
       </span>
       <div class="ml-auto flex gap-2">
-        <Button size="sm" variant="outline" :disabled="!isStopped" @click="onStart">启动</Button>
-        <Button size="sm" variant="outline" :disabled="!isRunning" @click="onStop">停止</Button>
-        <Button size="sm" variant="ghost" @click="onForceStop">强制关闭</Button>
+        <Button size="sm" variant="outline" :disabled="!isStopped" @click="onStart">{{ t("muserver.rowMenu.start") }}</Button>
+        <Button size="sm" variant="outline" :disabled="!isRunning" @click="onStop">{{ t("muserver.rowMenu.stop") }}</Button>
+        <Button size="sm" variant="ghost" @click="onForceStop">{{ t("muserver.rowMenu.forceStop") }}</Button>
       </div>
     </div>
 
     <div v-if="server" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
       <div class="rounded-md border p-3">
-        <div class="text-xs text-muted-foreground">版本</div>
+        <div class="text-xs text-muted-foreground">{{ t("muserver.detail.version") }}</div>
         <div class="font-medium">{{ server.version }}</div>
       </div>
       <div class="rounded-md border p-3">
-        <div class="text-xs text-muted-foreground">端口</div>
+        <div class="text-xs text-muted-foreground">{{ t("muserver.detail.port") }}</div>
         <div class="font-medium">{{ server.port }}</div>
       </div>
       <div class="rounded-md border p-3">
-        <div class="text-xs text-muted-foreground">类型</div>
+        <div class="text-xs text-muted-foreground">{{ t("muserver.detail.type") }}</div>
         <div class="font-medium">{{ server.type }}</div>
       </div>
       <div class="rounded-md border p-3">
-        <div class="text-xs text-muted-foreground">Java 环境</div>
+        <div class="text-xs text-muted-foreground">{{ t("muserver.detail.env") }}</div>
         <div class="font-medium">{{ server.env || "-" }}</div>
       </div>
     </div>
 
     <div class="flex flex-col gap-2">
       <div class="flex items-center gap-3">
-        <span class="font-bold">日志</span>
+        <span class="font-bold">{{ t("muserver.detail.logs") }}</span>
         <label class="flex items-center gap-1 text-sm text-muted-foreground">
-          <input v-model="follow" type="checkbox"/> 跟随
+          <input v-model="follow" type="checkbox"/> {{ t("muserver.detail.follow") }}
         </label>
-        <Button class="ml-auto" size="sm" variant="outline" @click="logs = []">清屏</Button>
+        <Button class="ml-auto" size="sm" variant="outline" @click="logs = []">{{ t("muserver.detail.clear") }}</Button>
       </div>
       <pre
           ref="logBox"
           class="h-[420px] overflow-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap break-all"
-      ><template v-if="logs.length === 0">（暂无日志）</template><template v-for="(l, i) in logs" :key="i"><span class="text-muted-foreground">{{ l.time }}</span><span :class="{'text-red-600': l.lvl === 'ERROR', 'text-amber-600': l.lvl === 'WARN'}"> [{{ l.lvl }}] </span><span>{{ l.msg }}</span>
+      ><template v-if="logs.length === 0">{{ t("muserver.detail.emptyLog") }}</template><template v-for="(l, i) in logs" :key="i"><span class="text-muted-foreground">{{ l.time }}</span><span :class="{'text-red-600': l.lvl === 'ERROR', 'text-amber-600': l.lvl === 'WARN'}"> [{{ l.lvl }}] </span><span>{{ l.msg }}</span>
 </template></pre>
     </div>
   </div>

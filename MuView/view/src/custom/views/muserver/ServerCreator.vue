@@ -9,174 +9,332 @@ import {
 } from "@shadcn/dialog";
 import {Button} from "@shadcn/button";
 import {Input} from "@shadcn/input";
+import {Field, FieldError, FieldGroup, FieldLabel} from "@shadcn/field";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from "@shadcn/select";
 import {Plus} from "@lucide/vue";
-import {computed, onMounted, ref} from "vue";
+import {computed, ref} from "vue";
+import {useRouter} from "vue-router";
+import {useI18n} from "vue-i18n";
+import {Field as VeeField, useForm} from "vee-validate";
+import {toTypedSchema} from "@vee-validate/zod";
+import {z} from "zod";
 import {createMuServer, fetchMuServerTypes, type MuServerType} from "@view/muserver/server.ts";
 import {MuEnvList, refreshMuEnvList} from "@view/muenv/muenv.ts";
 
-const isOpen = ref(false);
-const submitting = ref(false);
-const error = ref("");
+const {t} = useI18n()
+const router = useRouter()
 
-const types = ref<MuServerType[]>([]);
-const envs = computed(() => MuEnvList.value);
+const isOpen = ref(false)
+const submitting = ref(false)
+const error = ref("")
+const types = ref<MuServerType[]>([])
+const envs = computed(() => MuEnvList.value)
+const noEnv = computed(() => envs.value.length === 0)
 
-const form = ref({
-  name: "",
-  desc: "",
-  version: "",
-  type: "",
-  env: "",
-  port: 25565,
-  minMemory: 1024,
-  maxMemory: 2048,
-  hasGui: false,
-  jvmFlags: "",
-});
+const ServerSchema = z.object({
+  name: z.string()
+      .trim()
+      .min(1, t("muserver.creator.validator.name.empty"))
+      .max(32, t("muserver.creator.validator.name.long"))
+      .regex(/^[^\\/:*?"<>|]+$/, t("muserver.creator.validator.name.illegal")),
+  desc: z.string(),
+  version: z.string().trim().min(1, t("muserver.creator.validator.version.empty")),
+  type: z.string().min(1, t("muserver.creator.validator.type.empty")),
+  env: z.string().min(1, t("muserver.creator.validator.env.empty")),
+  port: z.coerce.number({invalid_type_error: t("muserver.creator.validator.port.range")})
+      .int(t("muserver.creator.validator.port.range"))
+      .min(1, t("muserver.creator.validator.port.range"))
+      .max(65535, t("muserver.creator.validator.port.range")),
+  minMemory: z.coerce.number({invalid_type_error: t("muserver.creator.validator.memory.positive")})
+      .int(t("muserver.creator.validator.memory.positive"))
+      .positive(t("muserver.creator.validator.memory.positive")),
+  maxMemory: z.coerce.number({invalid_type_error: t("muserver.creator.validator.memory.positive")})
+      .int(t("muserver.creator.validator.memory.positive"))
+      .positive(t("muserver.creator.validator.memory.positive")),
+  jvmFlags: z.string(),
+  hasGui: z.boolean(),
+}).refine((v) => v.minMemory <= v.maxMemory, {
+  message: t("muserver.creator.validator.memory.order"),
+  path: ["maxMemory"],
+})
 
-const reset = () => {
-  form.value = {
+type ServerForm = z.infer<typeof ServerSchema>
+
+const {handleSubmit, resetForm, values, setFieldValue} = useForm<ServerForm>({
+  validationSchema: toTypedSchema(ServerSchema),
+  initialValues: {
     name: "",
     desc: "",
     version: "",
-    type: types.value[0]?.ID ?? "",
-    env: envs.value[0]?.EV_NAME ?? "",
+    type: "",
+    env: "",
     port: 25565,
     minMemory: 1024,
     maxMemory: 2048,
     hasGui: false,
     jvmFlags: "",
-  };
-  error.value = "";
-};
+  },
+})
 
-onMounted(async () => {
-  types.value = await fetchMuServerTypes();
-  await refreshMuEnvList();
-  if (!form.value.type) form.value.type = types.value[0]?.ID ?? "";
-  if (!form.value.env) form.value.env = envs.value[0]?.EV_NAME ?? "";
-});
+/**
+ * 每次打开都重新拉一遍核心类型与环境列表。
+ *
+ * 以前只在 onMounted 拉一次，弹窗关掉再开还是旧数据——刚在环境页导入的 Java 环境看不见。
+ * 顺手处理两件事：列表空了就把选中项补成第一项；选中的已经被删掉就回落。
+ */
+const loadOptions = async () => {
+  const [fetchedTypes] = await Promise.all([
+    fetchMuServerTypes(),
+    refreshMuEnvList(),
+  ])
+  types.value = fetchedTypes
 
-const validate = (): string => {
-  const f = form.value;
-  if (!f.name.trim()) return "服务器名称不能为空";
-  if (!f.version.trim()) return "请填写 Minecraft 版本";
-  if (!f.type) return "请选择服务器类型";
-  if (!f.env) return "请先创建并选择一个 Java 环境";
-  if (!Number.isInteger(f.port) || f.port < 1 || f.port > 65535) return "端口必须在 1 - 65535 之间";
-  if (f.minMemory <= 0 || f.maxMemory <= 0) return "内存必须大于 0";
-  if (f.minMemory > f.maxMemory) return "最小内存不能大于最大内存";
-  return "";
-};
+  const current = values
+  if (!current.type && types.value.length > 0) {
+    setFieldValue("type", types.value[0].ID)
+  } else if (current.type && !types.value.some((item) => item.ID === current.type)) {
+    setFieldValue("type", types.value[0]?.ID ?? "")
+  }
 
-const onSubmit = async () => {
-  const msg = validate();
-  error.value = msg;
-  if (msg) return;
+  if (!current.env && envs.value.length > 0) {
+    setFieldValue("env", envs.value[0].EV_NAME)
+  } else if (current.env && !envs.value.some((item) => item.EV_NAME === current.env)) {
+    setFieldValue("env", envs.value[0]?.EV_NAME ?? "")
+  }
+}
 
-  submitting.value = true;
+const onOpenChange = async (open: boolean) => {
+  if (!open) return
+  error.value = ""
+  await loadOptions()
+}
+
+const goEnv = () => {
+  isOpen.value = false
+  router.push("/env")
+}
+
+const onSubmit = handleSubmit(async (v) => {
+  error.value = ""
+  submitting.value = true
   try {
     const ok = await createMuServer({
       MSI: {
-        name: form.value.name.trim(),
-        desc: form.value.desc.trim(),
-        version: form.value.version.trim(),
-        type: form.value.type,
-        env: form.value.env,
+        name: v.name.trim(),
+        desc: v.desc.trim(),
+        version: v.version.trim(),
+        type: v.type,
+        env: v.env,
       },
       MSSC: {
-        minMemory: form.value.minMemory,
-        maxMemory: form.value.maxMemory,
-        hasGui: form.value.hasGui,
-        jvmFlags: form.value.jvmFlags.trim(),
-        port: form.value.port,
+        minMemory: v.minMemory,
+        maxMemory: v.maxMemory,
+        hasGui: v.hasGui,
+        jvmFlags: v.jvmFlags.trim(),
+        port: v.port,
       },
-    });
+    })
     if (ok) {
-      isOpen.value = false;
-      reset();
+      isOpen.value = false
+      resetForm()
     } else {
-      error.value = "创建失败，具体原因看右上角提示";
+      error.value = t("muserver.creator.failed")
     }
   } catch (e) {
-    error.value = `创建失败：${String(e)}`;
+    error.value = `${t("muserver.creator.failed")}: ${String(e)}`
   } finally {
-    submitting.value = false;
+    submitting.value = false
   }
-};
+})
 </script>
 
 <template>
-  <Dialog v-model:open="isOpen" @update:open="(v: boolean) => { if (v) reset(); }">
+  <Dialog v-model:open="isOpen" @update:open="onOpenChange">
     <DialogTrigger as-child>
       <Button class="bg-green-600 hover:bg-green-700" size="sm">
         <Plus/>
-        新建服务器
+        {{ t("muserver.creator.button") }}
       </Button>
     </DialogTrigger>
     <DialogContent class="max-h-[85vh] overflow-y-auto">
       <DialogHeader>
-        <DialogTitle>新建服务器</DialogTitle>
+        <DialogTitle>{{ t("muserver.creator.title") }}</DialogTitle>
       </DialogHeader>
 
-      <form class="flex flex-col gap-3" @submit.prevent="onSubmit">
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">名称</span>
-            <Input v-model="form.name" type="text" placeholder="例如 survival"/>
-          </label>
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">描述</span>
-            <Input v-model="form.desc" type="text" placeholder="可选"/>
-          </label>
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">Minecraft 版本</span>
-            <Input v-model="form.version" type="text" placeholder="例如 1.21.4"/>
-          </label>
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">核心类型</span>
-            <select v-model="form.type" class="h-9 rounded-md border bg-transparent px-2 text-sm">
-              <option v-for="t in types" :key="t.ID" :value="t.ID">{{ t.NAME }}</option>
-            </select>
-          </label>
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">Java 环境</span>
-            <select v-model="form.env" class="h-9 rounded-md border bg-transparent px-2 text-sm">
-              <option v-for="e in envs" :key="e.EV_NAME" :value="e.EV_NAME">
-                {{ e.EV_NAME }} ({{ e.EV_VER }})
-              </option>
-            </select>
-          </label>
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">端口</span>
-            <Input v-model.number="form.port" type="number" min="1" max="65535"/>
-          </label>
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">最小内存 (MB)</span>
-            <Input v-model.number="form.minMemory" type="number" min="1"/>
-          </label>
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">最大内存 (MB)</span>
-            <Input v-model.number="form.maxMemory" type="number" min="1"/>
-          </label>
-          <label class="flex flex-col gap-1 text-sm md:col-span-2">
-            <span class="text-muted-foreground">JVM 参数</span>
-            <Input v-model="form.jvmFlags" type="text" placeholder="可选，例如 -XX:+UseG1GC"/>
-          </label>
-        </div>
+      <div
+          v-if="noEnv"
+          class="flex flex-col gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
+      >
+        <span>{{ t("muserver.creator.noEnv") }}</span>
+        <Button class="w-fit" size="sm" variant="outline" @click="goEnv">
+          {{ t("muserver.creator.goEnv") }}
+        </Button>
+      </div>
 
-        <label class="flex items-center gap-2 text-sm">
-          <input v-model="form.hasGui" type="checkbox"/>
-          开启原生 GUI（一般不开）
-        </label>
+      <form id="server-form" class="flex flex-col gap-3" @submit="onSubmit">
+        <FieldGroup>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <VeeField v-slot="{componentField, errors}" name="name" validateOnChange>
+              <Field :data-invalid="!!errors.length">
+                <FieldLabel for="ms_name">{{ t("muserver.creator.name") }}</FieldLabel>
+                <Input
+                    id="ms_name"
+                    type="text"
+                    :placeholder="t('muserver.creator.namePlaceholder')"
+                    :aria-invalid="!!errors.length"
+                    v-bind="componentField"
+                />
+                <FieldError v-if="errors.length" :errors="errors"/>
+              </Field>
+            </VeeField>
+
+            <VeeField v-slot="{componentField}" name="desc">
+              <Field>
+                <FieldLabel for="ms_desc">
+                  {{ t("muserver.creator.desc") }}
+                  <span class="text-xs text-muted-foreground">({{ t("muserver.creator.optional") }})</span>
+                </FieldLabel>
+                <Input id="ms_desc" type="text" v-bind="componentField"/>
+              </Field>
+            </VeeField>
+
+            <VeeField v-slot="{componentField, errors}" name="version" validateOnChange>
+              <Field :data-invalid="!!errors.length">
+                <FieldLabel for="ms_version">{{ t("muserver.creator.version") }}</FieldLabel>
+                <Input
+                    id="ms_version"
+                    type="text"
+                    :placeholder="t('muserver.creator.versionPlaceholder')"
+                    :aria-invalid="!!errors.length"
+                    v-bind="componentField"
+                />
+                <FieldError v-if="errors.length" :errors="errors"/>
+              </Field>
+            </VeeField>
+
+            <VeeField v-slot="{componentField, errors}" name="type" validateOnChange>
+              <Field :data-invalid="!!errors.length">
+                <FieldLabel for="ms_type">{{ t("muserver.creator.type") }}</FieldLabel>
+                <Select v-bind="componentField">
+                  <SelectTrigger id="ms_type" class="w-full" :aria-invalid="!!errors.length">
+                    <SelectValue :placeholder="t('muserver.creator.noType')"/>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="item in types" :key="item.ID" :value="item.ID">
+                      {{ item.NAME }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <FieldError v-if="errors.length" :errors="errors"/>
+              </Field>
+            </VeeField>
+
+            <VeeField v-slot="{componentField, errors}" name="env" validateOnChange>
+              <Field :data-invalid="!!errors.length">
+                <FieldLabel for="ms_env">{{ t("muserver.creator.env") }}</FieldLabel>
+                <Select v-bind="componentField">
+                  <SelectTrigger id="ms_env" class="w-full" :aria-invalid="!!errors.length">
+                    <SelectValue :placeholder="t('muserver.creator.noEnv')"/>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="item in envs" :key="item.EV_NAME" :value="item.EV_NAME">
+                      {{ item.EV_NAME }} ({{ item.EV_VER }})
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <FieldError v-if="errors.length" :errors="errors"/>
+              </Field>
+            </VeeField>
+
+            <VeeField v-slot="{componentField, errors}" name="port" validateOnChange>
+              <Field :data-invalid="!!errors.length">
+                <FieldLabel for="ms_port">{{ t("muserver.creator.port") }}</FieldLabel>
+                <Input
+                    id="ms_port"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    :aria-invalid="!!errors.length"
+                    v-bind="componentField"
+                />
+                <FieldError v-if="errors.length" :errors="errors"/>
+              </Field>
+            </VeeField>
+
+            <VeeField v-slot="{componentField, errors}" name="minMemory" validateOnChange>
+              <Field :data-invalid="!!errors.length">
+                <FieldLabel for="ms_min_mem">{{ t("muserver.creator.minMemory") }}</FieldLabel>
+                <Input
+                    id="ms_min_mem"
+                    type="number"
+                    min="1"
+                    :aria-invalid="!!errors.length"
+                    v-bind="componentField"
+                />
+                <FieldError v-if="errors.length" :errors="errors"/>
+              </Field>
+            </VeeField>
+
+            <VeeField v-slot="{componentField, errors}" name="maxMemory" validateOnChange>
+              <Field :data-invalid="!!errors.length">
+                <FieldLabel for="ms_max_mem">{{ t("muserver.creator.maxMemory") }}</FieldLabel>
+                <Input
+                    id="ms_max_mem"
+                    type="number"
+                    min="1"
+                    :aria-invalid="!!errors.length"
+                    v-bind="componentField"
+                />
+                <FieldError v-if="errors.length" :errors="errors"/>
+              </Field>
+            </VeeField>
+
+            <VeeField v-slot="{componentField}" name="jvmFlags">
+              <Field class="md:col-span-2">
+                <FieldLabel for="ms_jvm">
+                  {{ t("muserver.creator.jvmFlags") }}
+                  <span class="text-xs text-muted-foreground">({{ t("muserver.creator.optional") }})</span>
+                </FieldLabel>
+                <Input
+                    id="ms_jvm"
+                    type="text"
+                    :placeholder="t('muserver.creator.jvmFlagsPlaceholder')"
+                    v-bind="componentField"
+                />
+              </Field>
+            </VeeField>
+          </div>
+
+          <VeeField v-slot="{field}" name="hasGui">
+            <label class="flex items-center gap-2 text-sm">
+              <input
+                  type="checkbox"
+                  :checked="field.checked"
+                  @change="field.onChange"
+              />
+              {{ t("muserver.creator.hasGui") }}
+            </label>
+          </VeeField>
+        </FieldGroup>
 
         <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
       </form>
 
       <DialogFooter>
-        <Button variant="outline" @click="isOpen = false">取消</Button>
-        <Button class="bg-green-600 hover:bg-green-700" :disabled="submitting" @click="onSubmit">
-          {{ submitting ? "创建中…" : "创建" }}
+        <Button variant="outline" @click="isOpen = false">{{ t("muserver.creator.cancel") }}</Button>
+        <Button
+            class="bg-green-600 hover:bg-green-700"
+            type="submit"
+            form="server-form"
+            :disabled="submitting || noEnv"
+        >
+          {{ submitting ? t("muserver.creator.submitting") : t("muserver.creator.submit") }}
         </Button>
       </DialogFooter>
     </DialogContent>

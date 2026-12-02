@@ -17,16 +17,20 @@ export const ServerStatusCode = {
     STARTING: 8,
 } as const;
 
-const STATUS_LABEL: Record<number, string> = {
-    0: "创建中",
-    1: "已停止",
-    2: "准备中",
-    3: "运行中",
-    4: "停止中",
-    5: "重启中",
-    6: "异常重试",
-    7: "错误",
-    8: "启动中",
+/**
+ * 状态码 -> i18n key（muserver.status.*）。显示的时候用 t(statusKey(code)) 取词，
+ * 前端不再各写一份中文，切换语言时状态列也跟着变。
+ */
+const STATUS_KEY: Record<number, string> = {
+    0: "muserver.status.creating",
+    1: "muserver.status.stopped",
+    2: "muserver.status.preparing",
+    3: "muserver.status.running",
+    4: "muserver.status.stopping",
+    5: "muserver.status.restarting",
+    6: "muserver.status.retrying",
+    7: "muserver.status.error",
+    8: "muserver.status.starting",
 };
 
 const STATUS_COLOR: Record<number, string> = {
@@ -41,8 +45,8 @@ const STATUS_COLOR: Record<number, string> = {
     8: "text-amber-600",
 };
 
-export const statusLabel = (code?: number): string =>
-    code === undefined ? "-" : (STATUS_LABEL[code] ?? "");
+export const statusKey = (code?: number): string =>
+    code === undefined ? "" : (STATUS_KEY[code] ?? "");
 
 export const statusColor = (code?: number): string =>
     code === undefined ? "text-muted-foreground" : (STATUS_COLOR[code] ?? "text-muted-foreground");

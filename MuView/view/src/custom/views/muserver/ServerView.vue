@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import {computed} from "vue";
+import {computed, ref} from "vue";
 import {Button} from "@shadcn/button";
-import {refreshMuServerList, MuServerList, statusLabel, statusColor, ServerStatusCode} from "@view/muserver/server.ts";
+import {Input} from "@shadcn/input";
+import {useI18n} from "vue-i18n";
+import {refreshMuServerList, MuServerList, statusKey, statusColor, ServerStatusCode} from "@view/muserver/server.ts";
 import ServerTableRowMenu from "@view/muserver/ServerTableRowMenu.vue";
 import ServerCreator from "@view/muserver/ServerCreator.vue";
 
+const {t} = useI18n()
+
 refreshMuServerList();
+
+const keyword = ref("")
 
 const isRunning = (code?: number) =>
     code === ServerStatusCode.RUNNING || code === ServerStatusCode.STARTING;
@@ -15,22 +21,37 @@ const isStopped = (code?: number) => code === ServerStatusCode.STOPPED;
 const total = computed(() => MuServerList.value.length);
 const runningCount = computed(() => MuServerList.value.filter((s) => isRunning(s.status)).length);
 
+const filtered = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) return MuServerList.value
+  return MuServerList.value.filter((s) =>
+      (s.name ?? "").toLowerCase().includes(kw)
+      || (s.desc ?? "").toLowerCase().includes(kw)
+      || (s.type ?? "").toLowerCase().includes(kw))
+})
+
 const typeLabel = (id: string) => id ? id.charAt(0).toUpperCase() + id.slice(1) : "-";
 </script>
 
 <template>
   <div class="flex flex-col gap-5 w-full">
     <blockquote class="border-l-2 border-black dark:border-white pl-3 font-bold">
-      服务器管理
+      {{ t("muserver.title") }}
     </blockquote>
 
     <div class="flex items-center gap-3 flex-wrap">
       <span class="text-sm text-muted-foreground">
-        共 {{ total }} 个服务器，运行中 {{ runningCount }} 个
+        {{ t("muserver.summary", {total, running: runningCount}) }}
       </span>
+      <Input
+          v-model="keyword"
+          class="w-56"
+          type="text"
+          :placeholder="t('muserver.filterPlaceholder')"
+      />
       <div class="ml-auto flex items-center gap-2">
         <ServerCreator/>
-        <Button size="sm" variant="outline" @click="refreshMuServerList()">刷新</Button>
+        <Button size="sm" variant="outline" @click="refreshMuServerList()">{{ t("muserver.refresh") }}</Button>
       </div>
     </div>
 
@@ -38,22 +59,22 @@ const typeLabel = (id: string) => id ? id.charAt(0).toUpperCase() + id.slice(1) 
       <table class="w-full text-sm">
         <thead>
         <tr class="border-b bg-muted/40">
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">名称</th>
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">版本</th>
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">类型</th>
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">端口</th>
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">状态</th>
-          <th class="text-right px-3 py-2 font-medium whitespace-nowrap">操作</th>
+          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.name") }}</th>
+          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.version") }}</th>
+          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.type") }}</th>
+          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.port") }}</th>
+          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.status") }}</th>
+          <th class="text-right px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.actions") }}</th>
         </tr>
         </thead>
         <tbody>
-        <tr v-if="MuServerList.length === 0">
+        <tr v-if="filtered.length === 0">
           <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">
-            还没有服务器。点右上角「新建服务器」创建一个，或在环境页确认 Java 环境已就绪。
+            {{ t("muserver.empty") }}
           </td>
         </tr>
         <tr
-            v-for="s in MuServerList"
+            v-for="s in filtered"
             :key="s.msid"
             class="border-b last:border-b-0 hover:bg-muted/30"
         >
@@ -65,7 +86,9 @@ const typeLabel = (id: string) => id ? id.charAt(0).toUpperCase() + id.slice(1) 
           <td class="px-3 py-2 whitespace-nowrap">{{ typeLabel(s.type) }}</td>
           <td class="px-3 py-2 whitespace-nowrap">{{ s.port }}</td>
           <td class="px-3 py-2 whitespace-nowrap">
-            <span :class="['font-medium', statusColor(s.status)]">{{ statusLabel(s.status) }}</span>
+            <span :class="['font-medium', statusColor(s.status)]">
+              {{ statusKey(s.status) ? t(statusKey(s.status)) : "-" }}
+            </span>
           </td>
           <td class="px-3 py-2 text-right">
             <ServerTableRowMenu
