@@ -10,7 +10,7 @@ import {Card, CardContent, CardDescription, CardHeader, CardTitle} from "@shadcn
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from "@shadcn/dropdown-menu"
 import {fetchBootstrapToken} from "@muapi/auth.ts"
 import {login, muSession, refreshSession} from "@muapi/session.ts"
-import {AppInfo, useLocale} from "@/main.ts"
+import {AppInfo, useLocale} from "@/lib/app"
 
 /**
  * ## MuView 登录页

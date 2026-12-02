@@ -8,7 +8,7 @@ import {Card, CardContent, CardDescription, CardHeader, CardTitle} from "@shadcn
 import {updateAccessToken} from "@muapi/auth.ts"
 import {setAccessToken} from "@muapi/accessToken.ts"
 import {muSession, refreshSession} from "@muapi/session.ts"
-import {AppInfo} from "@/main.ts"
+import {AppInfo} from "@/lib/app"
 
 /**
  * ## 首次部署:设置自己的访问令牌
