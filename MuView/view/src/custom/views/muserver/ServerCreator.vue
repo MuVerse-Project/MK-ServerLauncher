@@ -4,8 +4,7 @@ import {
   DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogTitle,
-  DialogTrigger
+  DialogTitle
 } from "@shadcn/dialog";
 import {Button} from "@shadcn/button";
 import {Input} from "@shadcn/input";
@@ -156,12 +155,10 @@ const onSubmit = handleSubmit(async (v) => {
 
 <template>
   <Dialog v-model:open="isOpen" @update:open="onOpenChange">
-    <DialogTrigger as-child>
-      <Button class="bg-green-600 hover:bg-green-700" size="sm">
-        <Plus/>
-        {{ t("muserver.creator.button") }}
-      </Button>
-    </DialogTrigger>
+    <Button class="bg-green-600 hover:bg-green-700" size="sm" @click="isOpen = true">
+      <Plus/>
+      {{ t("muserver.creator.button") }}
+    </Button>
     <DialogContent class="max-h-[85vh] overflow-y-auto">
       <DialogHeader>
         <DialogTitle>{{ t("muserver.creator.title") }}</DialogTitle>

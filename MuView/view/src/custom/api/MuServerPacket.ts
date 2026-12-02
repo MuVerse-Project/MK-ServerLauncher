@@ -68,3 +68,25 @@ export class CreateMuServerPacket extends MuPacket<CreateMuServerPacket_MPDataDe
 }
 
 MuPacketRegistry.register("muview.muserver:create", CreateMuServerPacket)
+
+/**
+ * # 后端推给 MuView 的服务器包
+ *
+ * MP_ID 与 Kotlin 侧 `MuCoreMuServerPacketInfo` 对齐：`mucore.muserver:{list|info|status|console.log}`。
+ * 以前只注册了 `muview.muserver:create`，列表接口回来就成了「未注册的 MP_ID」，
+ * 响应被解析成 MuPacketError，前端永远拿到空列表。
+ */
+export class MuServerListPacket extends MuPacket<object> {}
+
+export class MuServerInfoPacket extends MuPacket<object> {}
+
+/** MP_DATA 是状态码数字 */
+export class MuServerStatusPacket extends MuPacket<object> {}
+
+/** MP_DATA 是 `{MS_ID, MS_OP: {lvl, msg}}` */
+export class MuServerLogPacket extends MuPacket<object> {}
+
+MuPacketRegistry.register("mucore.muserver:list", MuServerListPacket)
+MuPacketRegistry.register("mucore.muserver:info", MuServerInfoPacket)
+MuPacketRegistry.register("mucore.muserver:status", MuServerStatusPacket)
+MuPacketRegistry.register("mucore.muserver:console.log", MuServerLogPacket)
