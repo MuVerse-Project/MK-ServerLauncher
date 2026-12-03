@@ -48,6 +48,7 @@ object ServerPool {
         val callback = importMuServer(ms)
         if(!callback.isOk) return MuStateResult(false, "MCJEServer is invalid: ${callback.msg}")
         ms.deploy()
+        ms.save()
         return MuStateResult.OK
     }
 

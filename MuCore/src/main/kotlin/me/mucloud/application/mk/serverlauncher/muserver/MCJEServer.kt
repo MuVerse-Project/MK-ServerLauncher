@@ -137,6 +137,9 @@ class MCJEServer(
     fun deploy() {
         info(LOG_PREFIX, "MuServer ${msi.msid} start deploying...")
 
+        // 目录要先建出来：core.jar 与 eula.txt 都落在这里
+        msi.msl.mkdirs()
+
         val rawCore = msi.type.getCoreFile(msi.version)
         rawCore.copyTo(instance, overwrite = true)
 
@@ -395,9 +398,8 @@ class MCJEServer(
      * Save the MuServer Info (not only [MCJEServer.Info]) and Status as File when called.
      */
     fun save(){
-        msc.getMuConfigInstance().set<Info>("MS_INF", msi)
-        msc.getMuConfigInstance().set<MuServerProcessLck>("MS_LCK", mspl)
-        msc.getMuConfigInstance().set<StartupConfig>("MS_SC", mssc)
+        msc.configFile.parentFile?.mkdirs()
+        msc.configFile.writeText(MuCoreMini.gson.toJson(this), Charsets.UTF_8)
     }
 
     @Serializable
@@ -442,14 +444,15 @@ class MCJEServer(
     inner class Configuration{
         private val serverProperties: Properties = Properties()
         private val instances: MutableList<FileConfig> = mutableListOf()
-        private val muConfigInstance: FileConfig = FileConfig
-            .builder("MK-ServerLauncher.json")
-            .autosave()
-            .autoreload()
-            .onFileNotFound { _, _ -> msi.msl.resolve("MK-ServerLauncher.json").createNewFile() }
-            .build()
 
-        fun getMuConfigInstance(): FileConfig = muConfigInstance
+        /**
+         * 服务器自身的描述文件，绝对路径。
+         *
+         * 以前这里是 `FileConfig.builder("MK-ServerLauncher.json")`：项目只引入了 `night-config:yaml`，
+         * `.json` 后缀根本没有可用格式，构造时就抛 `No suitable format for MK-ServerLauncher.json`；
+         * 而且用的是相对路径，会落到进程工作目录。现在由 [MCJEServer.save] 用 gson 直接写这个文件。
+         */
+        val configFile: File = msi.msl.resolve("MK-ServerLauncher.json")
 
         fun getAvailablePaths2File(): List<File>{
             val paths: MutableList<File> = mutableListOf()
