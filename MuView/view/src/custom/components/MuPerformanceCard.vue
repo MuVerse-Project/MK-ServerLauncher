@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onMounted, onUnmounted, ref, shallowRef} from "vue";
+import {computed, onMounted, onUnmounted, ref, shallowRef} from "vue";
 import {useTransition} from "@vueuse/core";
 import {MuWSConnection} from "@/api/MuCoreConnector.ts";
 import {Card, CardContent, CardHeader, CardTitle} from "@shadcn/card";
@@ -63,6 +63,11 @@ function processCoreData(msg: any){
 let OnlineServerCountAnime = useTransition(OnlineServerCount, { duration: 1500 })
 let StoppedServerCountAnime = useTransition(StoppedServerCount, { duration: 1500 })
 let TotalServerCountAnime = useTransition(TotalServerCount, { duration: 1500 })
+
+// 服务器数量是计数的：过渡里只给整数，别出现 2.37 这种中间值
+const OnlineServerCountShown = computed(() => Math.round(OnlineServerCountAnime.value))
+const StoppedServerCountShown = computed(() => Math.round(StoppedServerCountAnime.value))
+const TotalServerCountShown = computed(() => Math.round(TotalServerCountAnime.value))
 </script>
 
 <template>
@@ -78,7 +83,7 @@ let TotalServerCountAnime = useTransition(TotalServerCount, { duration: 1500 })
           <span class="text-xs text-muted-foreground">{{ $t("muPerformanceCard.server.total") }}</span>
           <span class="truncate text-lg font-semibold">
             <skeleton v-if="onLoading" class="inline-block h-5 w-8 align-middle" />
-            <template v-else>{{ TotalServerCountAnime }}</template>
+            <template v-else>{{ TotalServerCountShown }}</template>
           </span>
         </div>
       </div>
@@ -92,7 +97,7 @@ let TotalServerCountAnime = useTransition(TotalServerCount, { duration: 1500 })
           <span class="text-xs text-muted-foreground">{{ $t("muPerformanceCard.server.online") }}</span>
           <span class="truncate text-lg font-semibold">
             <skeleton v-if="onLoading" class="inline-block h-5 w-8 align-middle" />
-            <template v-else>{{ OnlineServerCountAnime }}</template>
+            <template v-else>{{ OnlineServerCountShown }}</template>
           </span>
         </div>
       </div>
@@ -106,7 +111,7 @@ let TotalServerCountAnime = useTransition(TotalServerCount, { duration: 1500 })
           <span class="text-xs text-muted-foreground">{{ $t("muPerformanceCard.server.stopped") }}</span>
           <span class="truncate text-lg font-semibold">
             <skeleton v-if="onLoading" class="inline-block h-5 w-8 align-middle" />
-            <template v-else>{{ StoppedServerCountAnime }}</template>
+            <template v-else>{{ StoppedServerCountShown }}</template>
           </span>
         </div>
       </div>
