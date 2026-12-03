@@ -179,7 +179,7 @@ export const i18n = createI18n({
             name: {
               empty: "名称不能为空",
               long: "名称最多 32 个字符",
-              illegal: "名称不能包含 \\ / : * ? \" < > |",
+              illegal: "名称不能包含反斜杠、斜杠、冒号、星号、问号、引号、尖括号或竖线",
             },
             version: {
               empty: "请填写 Minecraft 版本",
@@ -375,7 +375,7 @@ export const i18n = createI18n({
             name: {
               empty: "Name must not be empty",
               long: "Name must be at most 32 characters",
-              illegal: "Name must not contain \\ / : * ? \" < > |",
+              illegal: "Name must not contain backslash, slash, colon, asterisk, question mark, quote, angle brackets or pipe",
             },
             version: {
               empty: "Fill in the Minecraft version",
