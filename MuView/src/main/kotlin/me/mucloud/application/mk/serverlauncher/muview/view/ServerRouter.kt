@@ -33,6 +33,14 @@ fun Application.initServerRoute() {
             get("availableType") {
                 call.respond(MuServerService.getAvailableServerTypes())
             }
+            get("availableVersion/{type}") {
+                val type: String by call.parameters
+                call.respond(MuServerService.getAvailableVersions(type))
+            }
+            get("createProgress/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.getCreateProgress(msid))
+            }
             get("list") {
                 call.respond(MuServerService.getServerList())
             }
@@ -58,6 +66,11 @@ fun Application.initServerRoute() {
             }
 
             post("create") {
+                val raw = call.receive<JsonObject>()
+                val mp = MuPacketFactory.toPacket(raw)
+                call.respond(if(mp is ExecutableMuPacket){ mp.execute() } else mp)
+            }
+            post("update") {
                 val raw = call.receive<JsonObject>()
                 val mp = MuPacketFactory.toPacket(raw)
                 call.respond(if(mp is ExecutableMuPacket){ mp.execute() } else mp)

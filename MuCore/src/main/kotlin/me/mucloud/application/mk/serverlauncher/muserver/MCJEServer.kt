@@ -14,6 +14,7 @@ import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import me.mucloud.application.mk.serverlauncher.MuCoreMini
+import me.mucloud.application.mk.serverlauncher.mucore.MuStateResult
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.info
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.warn
 import me.mucloud.application.mk.serverlauncher.muenv.JavaEnvironment
@@ -68,8 +69,8 @@ class MCJEServer(
     // MuServer Basic Info
     val msi: Info,
 
-    // MuServer Startup Config
-    val mssc: StartupConfig,
+    // MuServer Startup Config（可在 STOPPED 状态下被设置页替换）
+    var mssc: StartupConfig,
 ){
     // MuServer Core File
     private val instance: File = msi.msl.resolve("core.jar")
@@ -80,7 +81,7 @@ class MCJEServer(
             ServerStatus.CREATING -> info(LOG_PREFIX, "Deploy ${msi.msid} Server Successfully.")
             ServerStatus.ERROR -> info(LOG_PREFIX, "${msi.msid} has been unlock and change to STOPPED Status. Please check the errors when running MuServer.")
             ServerStatus.RESTARTING -> info(LOG_PREFIX, "${msi.msid} has been restarted.")
-            else -> info(LOG_PREFIX, "${msi.msid} Status changed from $prev to $current")
+            else -> info(LOG_PREFIX, "${msi.msid} Status changed from ${prev.name}(${prev.code}) to ${current.name}(${current.code})")
         }
         CoroutineScope(Dispatchers.IO).launch { sendToView(MuServerStatusPacket(this@MCJEServer, current)) }
     }; private set
@@ -134,10 +135,26 @@ class MCJEServer(
      *
      * @since VoidLand V0 | DEV.1
      */
-    fun deploy() {
+    fun deploy(onProgress: (Int, String) -> Unit = { _, _ -> }) {
         info(LOG_PREFIX, "MuServer ${msi.msid} start deploying...")
 
-        val rawCore = msi.type.getCoreFile(msi.version)
+        onProgress(10, "preparing")
+
+        // 目录要先建出来：core.jar 与 eula.txt 都落在这里
+        msi.msl.mkdirs()
+
+        // 这一步是真正的大头：从上游下载核心（几十兆），进度不细分字节，
+        // 只用阶段告诉前端「还在这儿」，免得以为卡死了。
+        onProgress(20, "downloading")
+        val rawCore = msi.type.getCoreFile(msi.version) { downloaded, total ->
+            // 下载占 20 - 70 这 50 个点；总字节拿不到时就让进度停在起点，别乱跳
+            if (total > 0) {
+                val ratio = (downloaded.toDouble() / total).coerceIn(0.0, 1.0)
+                onProgress((20 + ratio * 50).toInt(), "downloading")
+            }
+        }
+
+        onProgress(70, "installing")
         rawCore.copyTo(instance, overwrite = true)
 
         msi.msl.resolve("eula.txt").writeText(
@@ -148,6 +165,56 @@ class MCJEServer(
         )
 
         msc.tryLoad()
+        onProgress(90, "saving")
+    }
+
+    /**
+     * 部署完成：把状态从 [ServerStatus.CREATING] 推到 [ServerStatus.STOPPED]。
+     *
+     * 少了这一步，新建的服务器会一直显示「创建中」，而前端的启动 / 删除都要求 stopped，
+     * 等于创建完就卡在那儿动不了。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    fun markDeployed() {
+        if (mss == ServerStatus.CREATING) mss = ServerStatus.STOPPED
+    }
+
+    /**
+     * 应用服务器设置（端口、内存、JVM 参数、GUI、Java 环境）。
+     *
+     * 只在 [ServerStatus.STOPPED] 时允许：运行中换环境或改端口，进程还挂在旧配置上，改了也没意义。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    fun applySettings(next: StartupConfig, nextEnv: JavaEnvironment): MuStateResult {
+        if (mss != ServerStatus.STOPPED) {
+            return MuStateResult(false, "Server must be stopped before changing settings")
+        }
+        mssc = next
+        msi.env = nextEnv
+        save()
+        return MuStateResult.OK
+    }
+
+    /** 部署失败：直接落到 ERROR，别让它挂在创建中。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    fun markDeployFailed() {
+        if (mss == ServerStatus.CREATING) mss = ServerStatus.ERROR
+    }
+
+    /**
+     * 从磁盘读回来的服务器：进程肯定没在跑，状态一律从 [ServerStatus.STOPPED] 起步。
+     *
+     * 状态是运行期的东西，不该跟着文件走——以前连 `CREATING` 也被写进文件、又被带回来，
+     * 结果重启一次，之前创建好的服务器全卡在「创建中」。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    fun resetToStopped() {
+        mss = ServerStatus.STOPPED
     }
 
     fun runMuTasks(): CompletableFuture<Void> {
@@ -291,17 +358,25 @@ class MCJEServer(
             if (mssc.jvmFlag.isNotEmpty()) {
                 mssc.jvmFlag.split(" ").filter { it.isNotEmpty() }.forEach { add(it) }
             }
+        }
+
+        // 命令顺序必须是 `java [JVM 参数] -jar <core.jar> [程序参数]`。
+        // 以前写成 `java -jar -Xms.. -Xmx.. core.jar`：`-jar` 后面第一个非选项被当成 jar 路径，
+        // JVM 直接报 `Unable to access jarfile -Xms1024M`。`--nogui` 是服务端自己的参数，得排在 jar 后面。
+        val command: List<String> = buildList {
+            add(msi.env.getAbsoluteExecPath())
+            addAll(hJvmargs)
+            add("-jar")
+            add(instance.absolutePath)
             if (!mssc.hasGui) add("--nogui")
         }
 
-        msp = ProcessBuilder(
-            msi.env.getAbsoluteExecPath(), "-jar", *hJvmargs.toTypedArray(), instance.absolutePath
-        )
+        msp = ProcessBuilder(command)
             .directory(msi.msl)
             .redirectErrorStream(false)
             .start()
 
-        mspl = MuServerProcessLck(msp.pid(), LocalDateTime.now())
+        mspl = MuServerProcessLck(msp.pid(), LocalDateTime.now().toString())
         generateMuServerLock()
 
         stdinWriter = PrintWriter(msp.outputStream, true)
@@ -395,9 +470,8 @@ class MCJEServer(
      * Save the MuServer Info (not only [MCJEServer.Info]) and Status as File when called.
      */
     fun save(){
-        msc.getMuConfigInstance().set<Info>("MS_INF", msi)
-        msc.getMuConfigInstance().set<MuServerProcessLck>("MS_LCK", mspl)
-        msc.getMuConfigInstance().set<StartupConfig>("MS_SC", mssc)
+        msc.configFile.parentFile?.mkdirs()
+        msc.configFile.writeText(MuCoreMini.gson.toJson(this), Charsets.UTF_8)
     }
 
     @Serializable
@@ -408,15 +482,14 @@ class MCJEServer(
         @Contextual val type: MCJEServerType,
         var desc: String,
         @Contextual var env: JavaEnvironment,
-        var port: Int,
         @Contextual val msl: File = MuCoreMini.getMuCoreConfig().getServerFolder().resolve(name)
-    ){init { require(port in 1..65535){"Port must be between 1 and 65535"} } }
-    //He:后续可以添加试错或在前端解决，先抛异常
+    )
 
     @Serializable
     data class MuServerProcessLck(
         val pid: Long,
-        @Contextual val startTime: LocalDateTime,
+        /** ISO 文本（`LocalDateTime.toString()`）；kotlinx 没有 LocalDateTime 的默认 serializer，字段改成 String 才落得下盘 */
+        val startTime: String,
     )
 
     @Serializable
@@ -425,7 +498,14 @@ class MCJEServer(
         val maxMemory: Int,
         val hasGui: Boolean = false,
         val jvmFlag: String = "",
+        var port: Int,
     ){
+
+        init {
+            //HeZhijun Fix:后续可以添加试错或在前端解决，先抛异常
+            check(port in 1..65535){"Port must be between 1 and 65535"}
+        }
+
         override fun toString(): String = StringBuilder().apply {
             append(" -Xms${minMemory}M")
             append(" -Xmx${maxMemory}M")
@@ -437,14 +517,15 @@ class MCJEServer(
     inner class Configuration{
         private val serverProperties: Properties = Properties()
         private val instances: MutableList<FileConfig> = mutableListOf()
-        private val muConfigInstance: FileConfig = FileConfig
-            .builder("MK-ServerLauncher.json")
-            .autosave()
-            .autoreload()
-            .onFileNotFound { _, _ -> msi.msl.resolve("MK-ServerLauncher.json").createNewFile() }
-            .build()
 
-        fun getMuConfigInstance(): FileConfig = muConfigInstance
+        /**
+         * 服务器自身的描述文件，绝对路径。
+         *
+         * 以前这里是 `FileConfig.builder("MK-ServerLauncher.json")`：项目只引入了 `night-config:yaml`，
+         * `.json` 后缀根本没有可用格式，构造时就抛 `No suitable format for MK-ServerLauncher.json`；
+         * 而且用的是相对路径，会落到进程工作目录。现在由 [MCJEServer.save] 用 gson 直接写这个文件。
+         */
+        val configFile: File = msi.msl.resolve("MK-ServerLauncher.json")
 
         fun getAvailablePaths2File(): List<File>{
             val paths: MutableList<File> = mutableListOf()

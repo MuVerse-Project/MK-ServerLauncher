@@ -21,6 +21,7 @@ import me.mucloud.application.mk.serverlauncher.mupacket.mucore.muserver.muServe
 import me.mucloud.application.mk.serverlauncher.mupacket.muview.createMuEnvPacketInfo
 import me.mucloud.application.mk.serverlauncher.mupacket.muview.createMuServerPacketInfo
 import me.mucloud.application.mk.serverlauncher.mupacket.muview.importMuServerPacketInfo
+import me.mucloud.application.mk.serverlauncher.mupacket.muview.updateMuServerPacketInfo
 import me.mucloud.application.mk.serverlauncher.muserver.MCJEServer
 import me.mucloud.application.mk.serverlauncher.muserver.MCJEServerAdapter
 import me.mucloud.application.mk.serverlauncher.muserver.MCJEServerType
@@ -64,6 +65,7 @@ object MuCoreMini {
         MuPacketFactory.regMuPacket(muServerLogPacketInfo)
         MuPacketFactory.regMuPacket(muServerStatusPacketInfo)
         MuPacketFactory.regMuPacket(createMuServerPacketInfo)
+        MuPacketFactory.regMuPacket(updateMuServerPacketInfo)
         MuPacketFactory.regMuPacket(importMuServerPacketInfo)
         MuPacketFactory.regMuPacket(createMuEnvPacketInfo)
     }
