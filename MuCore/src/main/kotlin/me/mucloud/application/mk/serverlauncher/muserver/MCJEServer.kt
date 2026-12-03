@@ -333,12 +333,20 @@ class MCJEServer(
             if (mssc.jvmFlag.isNotEmpty()) {
                 mssc.jvmFlag.split(" ").filter { it.isNotEmpty() }.forEach { add(it) }
             }
+        }
+
+        // 命令顺序必须是 `java [JVM 参数] -jar <core.jar> [程序参数]`。
+        // 以前写成 `java -jar -Xms.. -Xmx.. core.jar`：`-jar` 后面第一个非选项被当成 jar 路径，
+        // JVM 直接报 `Unable to access jarfile -Xms1024M`。`--nogui` 是服务端自己的参数，得排在 jar 后面。
+        val command: List<String> = buildList {
+            add(msi.env.getAbsoluteExecPath())
+            addAll(hJvmargs)
+            add("-jar")
+            add(instance.absolutePath)
             if (!mssc.hasGui) add("--nogui")
         }
 
-        msp = ProcessBuilder(
-            msi.env.getAbsoluteExecPath(), "-jar", *hJvmargs.toTypedArray(), instance.absolutePath
-        )
+        msp = ProcessBuilder(command)
             .directory(msi.msl)
             .redirectErrorStream(false)
             .start()
