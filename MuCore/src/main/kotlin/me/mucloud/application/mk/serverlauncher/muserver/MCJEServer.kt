@@ -182,6 +182,16 @@ class MCJEServer(
         if (mss == ServerStatus.CREATING) mss = ServerStatus.ERROR
     }
 
+    /**
+     * 从磁盘读回来的服务器：进程肯定没在跑，状态一律从 [ServerStatus.STOPPED] 起步。
+     *
+     * 状态是运行期的东西，不该跟着文件走——以前连 `CREATING` 也被写进文件、又被带回来，
+     * 结果重启一次，之前创建好的服务器全卡在「创建中」。
+     */
+    fun resetToStopped() {
+        mss = ServerStatus.STOPPED
+    }
+
     fun runMuTasks(): CompletableFuture<Void> {
         return CompletableFuture.runAsync {
             muTaskPool.forEach { tsk ->

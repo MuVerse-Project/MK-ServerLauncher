@@ -70,8 +70,9 @@ object ServerPool {
         java.util.concurrent.CompletableFuture.runAsync {
             runCatching {
                 ms.deploy { percent, stage -> reportProgress(msid, percent, stage) }
-                ms.save()
+                // 先落状态再写盘：反过来的话文件里存的还是 CREATING
                 ms.markDeployed()
+                ms.save()
                 reportProgress(msid, 100, "done")
             }.onFailure { e ->
                 warn(LOG_PREFIX, "Deploy $msid failed: ${e.message}")

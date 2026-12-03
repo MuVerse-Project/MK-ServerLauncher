@@ -74,6 +74,6 @@ object MCJEServerAdapter : JsonSerializer<MCJEServer>, JsonDeserializer<MCJEServ
             port = raw.get("port")?.asInt ?: 25565,
         )
 
-        return MCJEServer(msi, mssc)
+        return MCJEServer(msi, mssc).also { it.resetToStopped() }
     }
 }
