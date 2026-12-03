@@ -69,6 +69,34 @@ export class CreateMuServerPacket extends MuPacket<CreateMuServerPacket_MPDataDe
 
 MuPacketRegistry.register("muview.muserver:create", CreateMuServerPacket)
 
+/** 修改服务器设置（端口 / 内存 / JVM / GUI / 环境）；后端只在 STOPPED 时接受 */
+export interface UpdateMuServerPacket_MPDataDefinition {
+    msid: string
+    env: string
+    MSSC: {
+        minMemory: number
+        maxMemory: number
+        hasGui: boolean
+        jvmFlags: string
+        port: number
+    }
+}
+
+export class UpdateMuServerPacket extends MuPacket<UpdateMuServerPacket_MPDataDefinition> {
+    /** MuView 发往 MuCore，方向与基类默认值相反。 */
+    static readonly DIRECTION = "2core" as const;
+
+    static create(data: UpdateMuServerPacket_MPDataDefinition) {
+        return new UpdateMuServerPacket({
+            MP_ID: "muview.muserver:update",
+            MP_DATA: data,
+            CID: MuPacketRegistry.generateCID(),
+        })
+    }
+}
+
+MuPacketRegistry.register("muview.muserver:update", UpdateMuServerPacket)
+
 /**
  * # 后端推给 MuView 的服务器包
  *

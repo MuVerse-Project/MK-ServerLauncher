@@ -1,8 +1,9 @@
 import {MuHttpClient} from "@/api/MuCoreConnector.ts";
 import {type MuPacket} from "@/api/mupacket/MuPacket.ts";
 import {MuMsgPacket} from "@/custom/api/MuMsgPacket.ts";
-import {type CreateMuServerPacket_MPDataDefinition, CreateMuServerPacket} from "@/custom/api/MuServerPacket.ts";
+import {type CreateMuServerPacket_MPDataDefinition, CreateMuServerPacket, UpdateMuServerPacket} from "@/custom/api/MuServerPacket.ts";
 import {ref} from "vue";
+import {MuPacketRegistry} from "@/api/mupacket/MuPacketFactory.ts";
 
 /** 服务器状态码，与后端 ServerStatus 一一对应 */
 export const ServerStatusCode = {
@@ -66,6 +67,11 @@ export interface MuServer {
     env: string
     port: number
     status: number
+    /** 启动配置：详情页的设置表单要用 */
+    minMemory?: number
+    maxMemory?: number
+    hasGui?: boolean
+    jvmFlags?: string
 }
 
 /** availableType 返回的服务器类型条目 */
@@ -167,6 +173,21 @@ export const fetchCreateProgress = (msid: string): Promise<MuCreateProgress | nu
                 return null
             }
         })
+
+/** 修改服务器设置（仅 STOPPED 时后端才接受） */
+export const updateMuServer = (
+    msid: string,
+    data: {
+        env: string
+        MSSC: { minMemory: number; maxMemory: number; hasGui: boolean; jvmFlags: string; port: number }
+    },
+): Promise<boolean> =>
+    MuHttpClient.post<MuMsgPacket>("api/v1/server/update", UpdateMuServerPacket.create({
+        msid,
+        env: data.env,
+        MSSC: data.MSSC,
+    })).then((r) => dataOf<{ type?: string }>(r)?.type === "OK")
+        .finally(() => refreshMuServerList())
 
 /** 新建服务器；回包 type 为 OK 才算受理成功（真正的部署在后台继续） */
 export const createMuServer = (data: CreateMuServerPacket_MPDataDefinition): Promise<boolean> =>

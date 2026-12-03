@@ -86,14 +86,16 @@ object ServerPool {
     fun validate(ms: MCJEServer): MuStateResult {
         val msi = ms.msi
         val port = ms.mssc.port
+        val hasSameMsid: Boolean = Pool.find { msi.msid == it.msi.msid } != null
         val hasSameName: Boolean = Pool.find { msi.name == it.msi.name } != null
         val hasSameLocation: Boolean = Pool.find { msi.msl == it.msi.msl } != null
         val hasSamePort: Boolean = Pool.find { port == it.mssc.port } != null
 
         return MuStateResult(
             //He:🤷‍♂️
-            !any(hasSameName, hasSameLocation, hasSamePort),
+            !any(hasSameMsid, hasSameName, hasSameLocation, hasSamePort),
             when{
+                hasSameMsid -> "Server id has already exists: ${msi.msid}"
                 hasSameName -> "Server name has already exists: ${msi.name}"
                 hasSameLocation -> "Server location has already exists: ${msi.msl}"
                 hasSamePort -> "Port has already exists: ${port}"

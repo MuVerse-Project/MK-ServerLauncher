@@ -54,6 +54,9 @@ const noEnv = computed(() => envs.value.length === 0)
 
 
 const ServerSchema = z.object({
+  msid: z.string()
+      .trim()
+      .regex(/^[A-Za-z0-9_-]{0,32}$/, t("muserver.creator.validator.msid.illegal")),
   name: z.string()
       .trim()
       .min(1, t("muserver.creator.validator.name.empty"))
@@ -85,6 +88,7 @@ type ServerForm = z.infer<typeof ServerSchema>
 const {handleSubmit, resetForm, values, setFieldValue} = useForm<ServerForm>({
   validationSchema: toTypedSchema(ServerSchema),
   initialValues: {
+    msid: "",
     name: "",
     desc: "",
     version: "",
@@ -295,7 +299,7 @@ const onSubmit = handleSubmit(async (v) => {
   percent.value = 0
   stage.value = "accepted"
   submitting.value = true
-  const msid = newMsid()
+  const msid = v.msid.trim() || newMsid()
   createdMsid.value = msid
   try {
     const ok = await createMuServer({
@@ -354,6 +358,23 @@ const onSubmit = handleSubmit(async (v) => {
       <form v-if="phase === 'form'" id="server-form" class="flex flex-col gap-3" @submit="onSubmit">
         <FieldGroup>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <VeeField v-slot="{componentField, errors}" name="msid" validateOnChange>
+              <Field :data-invalid="!!errors.length">
+                <FieldLabel for="ms_msid">
+                  {{ t("muserver.creator.msid") }}
+                  <span class="text-xs text-muted-foreground">({{ t("muserver.creator.optional") }})</span>
+                </FieldLabel>
+                <Input
+                    id="ms_msid"
+                    type="text"
+                    :placeholder="t('muserver.creator.msidPlaceholder')"
+                    :aria-invalid="!!errors.length"
+                    v-bind="componentField"
+                />
+                <FieldError v-if="errors.length" :errors="errors"/>
+              </Field>
+            </VeeField>
+
             <VeeField v-slot="{componentField, errors}" name="name" validateOnChange>
               <Field :data-invalid="!!errors.length">
                 <FieldLabel for="ms_name">{{ t("muserver.creator.name") }}</FieldLabel>

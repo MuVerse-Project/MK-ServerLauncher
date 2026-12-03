@@ -85,6 +85,36 @@ object MuServerService {
         return MuMsgInfoPacket(gson.toJson(progress), cid)
     }
 
+    /**
+     * 修改服务器设置：只在 STOPPED 时允许，端口冲突要排除自己。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    fun updateMuServer(
+        msid: String,
+        next: MCJEServer.StartupConfig,
+        env: me.mucloud.application.mk.serverlauncher.muenv.JavaEnvironment,
+        cid: Long = Random.nextCallId(),
+    ): MuPacket {
+        val callback = ServerPool.getMuServer(msid)
+        if (!callback.isOk) return MuMsgErrPacket("Server not found: $msid", cid)
+
+        val target = callback.value!!
+        if (target.mss != ServerStatus.STOPPED) {
+            return MuMsgWarnPacket("Stop the server before changing its settings", cid)
+        }
+
+        val portTaken = ServerPool.getMuServerList().any { it.msi.msid != msid && it.mssc.port == next.port }
+        if (portTaken) return MuMsgErrPacket("Port has already exists: ${next.port}", cid)
+
+        val result = target.applySettings(next, env)
+        return if (result.isOk) {
+            MuMsgOKPacket("MuServer Updated", cid)
+        } else {
+            MuMsgErrPacket("MuServer Update Failed: ${result.msg}", cid)
+        }
+    }
+
     fun createMuServer(ms: MCJEServer, cid: Long = Random.nextCallId()): MuPacket{
         val callback = ServerPool.regMuServer(ms)
         return if(callback.isOk){

@@ -14,6 +14,7 @@ import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import me.mucloud.application.mk.serverlauncher.MuCoreMini
+import me.mucloud.application.mk.serverlauncher.mucore.MuStateResult
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.info
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.warn
 import me.mucloud.application.mk.serverlauncher.muenv.JavaEnvironment
@@ -68,8 +69,8 @@ class MCJEServer(
     // MuServer Basic Info
     val msi: Info,
 
-    // MuServer Startup Config
-    val mssc: StartupConfig,
+    // MuServer Startup Config（可在 STOPPED 状态下被设置页替换）
+    var mssc: StartupConfig,
 ){
     // MuServer Core File
     private val instance: File = msi.msl.resolve("core.jar")
@@ -80,7 +81,7 @@ class MCJEServer(
             ServerStatus.CREATING -> info(LOG_PREFIX, "Deploy ${msi.msid} Server Successfully.")
             ServerStatus.ERROR -> info(LOG_PREFIX, "${msi.msid} has been unlock and change to STOPPED Status. Please check the errors when running MuServer.")
             ServerStatus.RESTARTING -> info(LOG_PREFIX, "${msi.msid} has been restarted.")
-            else -> info(LOG_PREFIX, "${msi.msid} Status changed from $prev to $current")
+            else -> info(LOG_PREFIX, "${msi.msid} Status changed from ${prev.name}(${prev.code}) to ${current.name}(${current.code})")
         }
         CoroutineScope(Dispatchers.IO).launch { sendToView(MuServerStatusPacket(this@MCJEServer, current)) }
     }; private set
@@ -175,6 +176,23 @@ class MCJEServer(
      */
     fun markDeployed() {
         if (mss == ServerStatus.CREATING) mss = ServerStatus.STOPPED
+    }
+
+    /**
+     * 应用服务器设置（端口、内存、JVM 参数、GUI、Java 环境）。
+     *
+     * 只在 [ServerStatus.STOPPED] 时允许：运行中换环境或改端口，进程还挂在旧配置上，改了也没意义。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    fun applySettings(next: StartupConfig, nextEnv: JavaEnvironment): MuStateResult {
+        if (mss != ServerStatus.STOPPED) {
+            return MuStateResult(false, "Server must be stopped before changing settings")
+        }
+        mssc = next
+        msi.env = nextEnv
+        save()
+        return MuStateResult.OK
     }
 
     /** 部署失败：直接落到 ERROR，别让它挂在创建中。 */
@@ -351,7 +369,7 @@ class MCJEServer(
             .redirectErrorStream(false)
             .start()
 
-        mspl = MuServerProcessLck(msp.pid(), LocalDateTime.now())
+        mspl = MuServerProcessLck(msp.pid(), LocalDateTime.now().toString())
         generateMuServerLock()
 
         stdinWriter = PrintWriter(msp.outputStream, true)
@@ -463,7 +481,8 @@ class MCJEServer(
     @Serializable
     data class MuServerProcessLck(
         val pid: Long,
-        @Contextual val startTime: LocalDateTime,
+        /** ISO 文本（`LocalDateTime.toString()`）；kotlinx 没有 LocalDateTime 的默认 serializer，字段改成 String 才落得下盘 */
+        val startTime: String,
     )
 
     @Serializable

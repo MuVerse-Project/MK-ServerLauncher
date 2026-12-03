@@ -70,6 +70,11 @@ fun Application.initServerRoute() {
                 val mp = MuPacketFactory.toPacket(raw)
                 call.respond(if(mp is ExecutableMuPacket){ mp.execute() } else mp)
             }
+            post("update") {
+                val raw = call.receive<JsonObject>()
+                val mp = MuPacketFactory.toPacket(raw)
+                call.respond(if(mp is ExecutableMuPacket){ mp.execute() } else mp)
+            }
 
             post("import") {
                 val raw = call.receive<JsonObject>()

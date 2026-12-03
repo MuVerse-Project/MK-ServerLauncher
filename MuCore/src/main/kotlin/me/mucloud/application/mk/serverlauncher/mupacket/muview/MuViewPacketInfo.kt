@@ -12,6 +12,31 @@ import me.mucloud.application.mk.serverlauncher.muserver.MCJEServer
 import me.mucloud.application.mk.serverlauncher.muserver.ServerPool
 import java.io.File
 
+val updateMuServerPacketInfo: MuPacketInfo<UpdateMuServerPacket> = object : MuPacketInfo<UpdateMuServerPacket>, MuPacket2Core {
+    override val pid: String = "muview.muserver:update"
+
+    override fun fromData(
+        data: JsonObject,
+        cid: Long
+    ): UpdateMuServerPacket {
+        require(all(data.has("msid"), data.has("env"), data.has("MSSC"))) { "Invalid update packet >> msid / env / MSSC is missing" }
+        val msid = data["msid"].asString
+        val envName = data["env"].asString
+        val envResult = EnvPool.getEnv(envName)
+        require(envResult.isOk) { "The MuEnvironment $envName is invalid" }
+
+        val msscJson = data["MSSC"].asJsonObject
+        val mssc = MCJEServer.StartupConfig(
+            minMemory = msscJson["minMemory"].asInt,
+            maxMemory = msscJson["maxMemory"].asInt,
+            hasGui = msscJson.get("hasGui")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
+            jvmFlag = msscJson.get("jvmFlags")?.takeIf { !it.isJsonNull }?.asString ?: "",
+            port = msscJson["port"].asInt,
+        )
+        return UpdateMuServerPacket(msid, mssc, envResult.value!!, cid)
+    }
+}
+
 val createMuServerPacketInfo: MuPacketInfo<CreateMuServerPacket> = object: MuPacketInfo<CreateMuServerPacket>, MuPacket2Core{
     override val pid: String = "muview.muserver:create"
 
