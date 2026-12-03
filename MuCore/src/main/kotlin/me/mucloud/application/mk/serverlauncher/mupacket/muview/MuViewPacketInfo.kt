@@ -13,6 +13,7 @@ import me.mucloud.application.mk.serverlauncher.muserver.ServerPool
 import java.io.File
 
 val updateMuServerPacketInfo: MuPacketInfo<UpdateMuServerPacket> = object : MuPacketInfo<UpdateMuServerPacket>, MuPacket2Core {
+    /** `muview.muserver:update` —— 前端改服务器设置（端口 / 内存 / JVM / GUI / 环境）。 */
     override val pid: String = "muview.muserver:update"
 
     override fun fromData(

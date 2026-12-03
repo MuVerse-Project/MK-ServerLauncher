@@ -28,6 +28,7 @@ import kotlin.random.Random
  * 只在服务器处于 STOPPED 时生效，运行中会被服务层拒绝。
  *
  * @since VoidLand V0 | DEV.2
+ * @author Mu_Mu
  */
 class UpdateMuServerPacket(
     val msid: String,

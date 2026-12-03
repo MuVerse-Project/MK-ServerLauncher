@@ -44,7 +44,19 @@ object ServerPool {
         return MuStateResult.OK
     }
 
-    /** 创建进度：msid -> (百分比, 阶段, 错误) */
+    /**
+     * 创建进度快照。
+     *
+     * 部署在后台线程里跑，前端拿 `msid` 轮询 `GET /api/v1/server/createProgress/{msid}`，
+     * 拿到 `{percent, stage, error}`：`stage` 是阶段名（accepted / preparing / downloading /
+     * installing / saving / done / error），`error` 只在失败时非空。
+     *
+     * @param percent 0 - 100
+     * @param stage 阶段名，前端按它映射 Stepper 的步数
+     * @param error 失败原因，成功时为 null
+     * @since VoidLand V0 | DEV.2
+     * @author Mu_Mu
+     */
     data class MuCreateProgress(val percent: Int, val stage: String, val error: String? = null)
 
     private val createProgress = java.util.concurrent.ConcurrentHashMap<String, MuCreateProgress>()

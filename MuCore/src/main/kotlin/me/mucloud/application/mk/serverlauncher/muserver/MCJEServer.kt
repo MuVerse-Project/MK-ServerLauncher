@@ -173,6 +173,8 @@ class MCJEServer(
      *
      * 少了这一步，新建的服务器会一直显示「创建中」，而前端的启动 / 删除都要求 stopped，
      * 等于创建完就卡在那儿动不了。
+     *
+     * @since VoidLand V0 | DEV.2
      */
     fun markDeployed() {
         if (mss == ServerStatus.CREATING) mss = ServerStatus.STOPPED
@@ -195,7 +197,10 @@ class MCJEServer(
         return MuStateResult.OK
     }
 
-    /** 部署失败：直接落到 ERROR，别让它挂在创建中。 */
+    /** 部署失败：直接落到 ERROR，别让它挂在创建中。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
     fun markDeployFailed() {
         if (mss == ServerStatus.CREATING) mss = ServerStatus.ERROR
     }
@@ -205,6 +210,8 @@ class MCJEServer(
      *
      * 状态是运行期的东西，不该跟着文件走——以前连 `CREATING` 也被写进文件、又被带回来，
      * 结果重启一次，之前创建好的服务器全卡在「创建中」。
+     *
+     * @since VoidLand V0 | DEV.2
      */
     fun resetToStopped() {
         mss = ServerStatus.STOPPED
