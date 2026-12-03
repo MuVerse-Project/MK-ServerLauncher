@@ -17,13 +17,18 @@ import {
   SelectValue
 } from "@shadcn/select";
 import {Plus} from "@lucide/vue";
-import {computed, ref} from "vue";
+import {computed, ref, watch} from "vue";
 import {useRouter} from "vue-router";
 import {useI18n} from "vue-i18n";
 import {Field as VeeField, useForm} from "vee-validate";
 import {toTypedSchema} from "@vee-validate/zod";
 import {z} from "zod";
-import {createMuServer, fetchMuServerTypes, type MuServerType} from "@view/muserver/server.ts";
+import {
+  createMuServer,
+  fetchMuServerTypes,
+  fetchMuServerVersions,
+  type MuServerType
+} from "@view/muserver/server.ts";
 import {MuEnvList, refreshMuEnvList} from "@view/muenv/muenv.ts";
 
 const {t} = useI18n()
@@ -35,6 +40,7 @@ const error = ref("")
 const types = ref<MuServerType[]>([])
 const envs = computed(() => MuEnvList.value)
 const noEnv = computed(() => envs.value.length === 0)
+
 
 const ServerSchema = z.object({
   name: z.string()
@@ -80,6 +86,52 @@ const {handleSubmit, resetForm, values, setFieldValue} = useForm<ServerForm>({
     jvmFlags: "",
   },
 })
+
+/** 当前核心类型可用的 Minecraft 版本，选类型的动作一变就重新拉 */
+const versions = ref<string[]>([])
+const loadingVersions = ref(false)
+let lastType = ""
+
+const versionPlaceholder = computed(() => {
+  if (types.value.length === 0) return t("muserver.creator.versionHint")
+  if (loadingVersions.value) return t("muserver.creator.loadingVersions")
+  if (versions.value.length === 0) return t("muserver.creator.noVersion")
+  return t("muserver.creator.versionPlaceholder")
+})
+
+/** useForm 的 values 在不同版本里可能是 Ref 也可能是 reactive，取当前版本号时两边都兜一下 */
+const currentVersion = (): string => {
+  const box = values as unknown as { version?: string; value?: { version?: string } }
+  return box.version ?? box.value?.version ?? ""
+}
+
+const loadVersions = async (typeId: string) => {
+  if (!typeId) {
+    versions.value = []
+    return
+  }
+  loadingVersions.value = true
+  try {
+    const list = await fetchMuServerVersions(typeId)
+    versions.value = list
+    const keep = currentVersion()
+    if (!list.includes(keep)) {
+      setFieldValue("version", list[0] ?? "")
+    }
+  } catch {
+    versions.value = []
+  } finally {
+    loadingVersions.value = false
+  }
+}
+
+// 核心类型一变就把版本表换掉：版本是跟着核心走的，不能留上一个核心的选项
+watch(values, (next) => {
+  const typeId = (next as ServerForm | undefined)?.type ?? ""
+  if (typeId === lastType) return
+  lastType = typeId
+  void loadVersions(typeId)
+}, {deep: true, immediate: true})
 
 /**
  * 每次打开都重新拉一遍核心类型与环境列表。
@@ -204,13 +256,14 @@ const onSubmit = handleSubmit(async (v) => {
             <VeeField v-slot="{componentField, errors}" name="version" validateOnChange>
               <Field :data-invalid="!!errors.length">
                 <FieldLabel for="ms_version">{{ t("muserver.creator.version") }}</FieldLabel>
-                <Input
-                    id="ms_version"
-                    type="text"
-                    :placeholder="t('muserver.creator.versionPlaceholder')"
-                    :aria-invalid="!!errors.length"
-                    v-bind="componentField"
-                />
+                <Select v-bind="componentField" :disabled="loadingVersions || versions.length === 0">
+                  <SelectTrigger id="ms_version" class="w-full" :aria-invalid="!!errors.length">
+                    <SelectValue :placeholder="versionPlaceholder"/>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="ver in versions" :key="ver" :value="ver">{{ ver }}</SelectItem>
+                  </SelectContent>
+                </Select>
                 <FieldError v-if="errors.length" :errors="errors"/>
               </Field>
             </VeeField>

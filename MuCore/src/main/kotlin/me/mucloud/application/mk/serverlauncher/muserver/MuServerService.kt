@@ -28,6 +28,42 @@ object MuServerService {
         return MuMsgOKPacket(gson.toJson(target), cid)
     }
 
+    /** 版本列表走的是外部接口（Mojang / PaperMC / Leaves），缓存一小会儿，别每次切类型都打一遍上游 */
+    private const val VERSION_TTL_MS: Long = 5 * 60 * 1000L
+    private val versionCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<String>>>()
+
+    /**
+     * 某个核心类型当前可用的 Minecraft 版本。
+     *
+     * 版本列表由 [MCJEServerType.getAvailableVersions] 各自向上游取；这里只管缓存与错误包装，
+     * 上游挂了就回一条 WARN/ERR，不让 MuView 那边挂在转圈上。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    fun getAvailableVersions(typeId: String, cid: Long = Random.nextCallId()): MuPacket{
+        val type = ServerPool.getType(typeId)
+        if(!type.isOk){
+            return MuMsgWarnPacket("Unknown server type: $typeId", cid)
+        }
+
+        val now = System.currentTimeMillis()
+        versionCache[typeId]?.let { (at, list) ->
+            if (now - at < VERSION_TTL_MS) {
+                return MuMsgOKPacket(gson.toJson(list), cid)
+            }
+        }
+
+        return runCatching { type.value!!.getAvailableVersions() }.fold(
+            onSuccess = { list ->
+                versionCache[typeId] = now to list
+                MuMsgOKPacket(gson.toJson(list), cid)
+            },
+            onFailure = { e ->
+                MuMsgErrPacket("Fetch versions of $typeId failed: ${e.message}", cid)
+            },
+        )
+    }
+
     fun createMuServer(ms: MCJEServer, cid: Long = Random.nextCallId()): MuPacket{
         val callback = ServerPool.regMuServer(ms)
         return if(callback.isOk){

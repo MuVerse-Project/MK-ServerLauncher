@@ -106,6 +106,25 @@ export const fetchMuServerTypes = (): Promise<MuServerType[]> =>
         }
     });
 
+/**
+ * 某个核心类型当前可用的 Minecraft 版本。
+ *
+ * 回包和 availableType 一样是 `mucore.internal:msg`，版本表被 JSON 塞在 `msg` 里；
+ * 上游取不到时后端回的是 WARN/ERR，这里统一给空数组，前端按「没有可用版本」处理。
+ */
+export const fetchMuServerVersions = (type: string): Promise<string[]> =>
+    MuHttpClient.get<MuMsgPacket>(`api/v1/server/availableVersion/${encodeURIComponent(type)}`)
+        .then((r) => {
+            const msg = dataOf<{ type?: string; msg?: string }>(r)
+            if (!msg || msg.type !== "OK" || !msg.msg) return [] as string[]
+            try {
+                const parsed = JSON.parse(msg.msg)
+                return Array.isArray(parsed) ? parsed as string[] : []
+            } catch {
+                return [] as string[]
+            }
+        })
+
 /** 启动服务器 */
 export const startMuServer = (msid: string) =>
     MuHttpClient.get<MuMsgPacket>(`api/v1/server/start/${encodeURIComponent(msid)}`)

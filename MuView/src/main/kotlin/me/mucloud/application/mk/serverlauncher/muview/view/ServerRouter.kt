@@ -33,6 +33,10 @@ fun Application.initServerRoute() {
             get("availableType") {
                 call.respond(MuServerService.getAvailableServerTypes())
             }
+            get("availableVersion/{type}") {
+                val type: String by call.parameters
+                call.respond(MuServerService.getAvailableVersions(type))
+            }
             get("list") {
                 call.respond(MuServerService.getServerList())
             }
