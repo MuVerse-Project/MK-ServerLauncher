@@ -44,11 +44,41 @@ object ServerPool {
         return MuStateResult.OK
     }
 
+    /** 创建进度：msid -> (百分比, 阶段, 错误) */
+    data class MuCreateProgress(val percent: Int, val stage: String, val error: String? = null)
+
+    private val createProgress = java.util.concurrent.ConcurrentHashMap<String, MuCreateProgress>()
+
+    fun getCreateProgress(msid: String): MuCreateProgress? = createProgress[msid]
+
+    private fun reportProgress(msid: String, percent: Int, stage: String, error: String? = null) {
+        createProgress[msid] = MuCreateProgress(percent, stage, error)
+    }
+
+    /**
+     * 注册并部署。
+     *
+     * 部署要下载核心（几十兆），同步跑会把 HTTP 请求挂到超时、也把调用方锁住；
+     * 改成后台执行，前端拿 msid 轮询 [getCreateProgress] 看阶段。
+     */
     fun regMuServer(ms: MCJEServer): MuStateResult{
         val callback = importMuServer(ms)
         if(!callback.isOk) return MuStateResult(false, "MCJEServer is invalid: ${callback.msg}")
-        ms.deploy()
-        ms.save()
+
+        val msid = ms.msi.msid
+        reportProgress(msid, 5, "accepted")
+        java.util.concurrent.CompletableFuture.runAsync {
+            runCatching {
+                ms.deploy { percent, stage -> reportProgress(msid, percent, stage) }
+                ms.save()
+                ms.markDeployed()
+                reportProgress(msid, 100, "done")
+            }.onFailure { e ->
+                warn(LOG_PREFIX, "Deploy $msid failed: ${e.message}")
+                ms.markDeployFailed()
+                reportProgress(msid, 100, "error", e.message ?: e::class.java.simpleName)
+            }
+        }
         return MuStateResult.OK
     }
 

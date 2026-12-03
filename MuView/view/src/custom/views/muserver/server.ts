@@ -149,7 +149,26 @@ export const deleteMuServer = (msid: string) =>
     MuHttpClient.get<MuMsgPacket>(`api/v1/server/delete/${encodeURIComponent(msid)}`)
         .finally(() => refreshMuServerList());
 
-/** 新建服务器；回包 type 为 OK 才算成功 */
+/** 创建进度：后端部署在后台跑，前端拿 msid 轮询 */
+export interface MuCreateProgress {
+    percent: number
+    stage: string
+    error?: string | null
+}
+
+export const fetchCreateProgress = (msid: string): Promise<MuCreateProgress | null> =>
+    MuHttpClient.get<MuMsgPacket>(`api/v1/server/createProgress/${encodeURIComponent(msid)}`)
+        .then((r) => {
+            const msg = dataOf<{ type?: string; msg?: string }>(r)
+            if (!msg || (msg.type !== "OK" && msg.type !== "INFO") || !msg.msg) return null
+            try {
+                return JSON.parse(msg.msg) as MuCreateProgress
+            } catch {
+                return null
+            }
+        })
+
+/** 新建服务器；回包 type 为 OK 才算受理成功（真正的部署在后台继续） */
 export const createMuServer = (data: CreateMuServerPacket_MPDataDefinition): Promise<boolean> =>
     MuHttpClient.post<MuMsgPacket>("api/v1/server/create", CreateMuServerPacket.create(data))
         .then((r) => dataOf<{ type?: string }>(r)?.type === "OK")

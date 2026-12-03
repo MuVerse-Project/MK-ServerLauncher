@@ -16,6 +16,15 @@ import {
   SelectTrigger,
   SelectValue
 } from "@shadcn/select";
+import {Progress} from "@shadcn/progress";
+import {
+  Stepper,
+  StepperIndicator,
+  StepperItem,
+  StepperSeparator,
+  StepperTitle,
+  StepperTrigger
+} from "@shadcn/stepper";
 import {Plus} from "@lucide/vue";
 import {computed, ref, watch} from "vue";
 import {useRouter} from "vue-router";
@@ -25,8 +34,10 @@ import {toTypedSchema} from "@vee-validate/zod";
 import {z} from "zod";
 import {
   createMuServer,
+  fetchCreateProgress,
   fetchMuServerTypes,
   fetchMuServerVersions,
+  refreshMuServerList,
   type MuServerType
 } from "@view/muserver/server.ts";
 import {MuEnvList, refreshMuEnvList} from "@view/muenv/muenv.ts";
@@ -162,6 +173,99 @@ const loadOptions = async () => {
 
 const opening = ref(false)
 
+/** 页面阶段：填表 / 创建中 */
+type Phase = "form" | "progress"
+
+const phase = ref<Phase>("form")
+const percent = ref(0)
+const stage = ref("accepted")
+const progressError = ref("")
+const createdMsid = ref("")
+
+const steps = computed(() => [
+  {key: "validate", title: "muserver.creator.steps.validate"},
+  {key: "download", title: "muserver.creator.steps.download"},
+  {key: "install", title: "muserver.creator.steps.install"},
+  {key: "done", title: "muserver.creator.steps.done"},
+])
+
+/** 后端阶段 -> Stepper 的第几步 */
+const stepIndex = computed(() => {
+  switch (stage.value) {
+    case "accepted":
+    case "preparing":
+      return 1
+    case "downloading":
+      return 2
+    case "installing":
+    case "saving":
+      return 3
+    case "done":
+      return 4
+    default:
+      return 1
+  }
+})
+
+const stageText = computed(() => {
+  const key = `muserver.creator.stage.${stage.value}`
+  const text = t(key)
+  return text === key ? stage.value : text
+})
+
+let pollTimer: number | undefined
+
+const stopPolling = () => {
+  if (pollTimer !== undefined) {
+    window.clearInterval(pollTimer)
+    pollTimer = undefined
+  }
+}
+
+/** 部署在后端后台跑，这里按 msid 轮询进度 */
+const startPolling = (msid: string) => {
+  stopPolling()
+  pollTimer = window.setInterval(async () => {
+    const progress = await fetchCreateProgress(msid)
+    if (!progress) return
+    percent.value = progress.percent
+    stage.value = progress.stage
+    if (progress.error) {
+      progressError.value = progress.error
+      stopPolling()
+      submitting.value = false
+      return
+    }
+    if (progress.stage === "done" || progress.percent >= 100) {
+      stopPolling()
+      submitting.value = false
+      window.setTimeout(() => {
+        isOpen.value = false
+      }, 700)
+    }
+  }, 700)
+}
+
+/** 与后端 randomMSID() 同形：8 位十六进制，前端先占住，方便轮询 */
+const newMsid = () => {
+  const bytes = crypto.getRandomValues(new Uint8Array(4))
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+// 关窗就收尾：不管是创建完成后自动关，还是点「后台创建」手动关
+watch(isOpen, (open) => {
+  if (open) return
+  stopPolling()
+  void refreshMuServerList()
+  if (phase.value === "progress") {
+    phase.value = "form"
+    percent.value = 0
+    stage.value = "accepted"
+    progressError.value = ""
+    resetForm()
+  }
+})
+
 /**
  * 先把核心类型与环境拉回来，再开窗。
  *
@@ -187,10 +291,16 @@ const goEnv = () => {
 
 const onSubmit = handleSubmit(async (v) => {
   error.value = ""
+  progressError.value = ""
+  percent.value = 0
+  stage.value = "accepted"
   submitting.value = true
+  const msid = newMsid()
+  createdMsid.value = msid
   try {
     const ok = await createMuServer({
       MSI: {
+        msid,
         name: v.name.trim(),
         desc: v.desc.trim(),
         version: v.version.trim(),
@@ -206,14 +316,15 @@ const onSubmit = handleSubmit(async (v) => {
       },
     })
     if (ok) {
-      isOpen.value = false
-      resetForm()
+      // 受理成功 ≠ 部署完成：切到进度页，跟着后台的阶段走
+      phase.value = "progress"
+      startPolling(msid)
     } else {
       error.value = t("muserver.creator.failed")
+      submitting.value = false
     }
   } catch (e) {
     error.value = `${t("muserver.creator.failed")}: ${String(e)}`
-  } finally {
     submitting.value = false
   }
 })
@@ -240,7 +351,7 @@ const onSubmit = handleSubmit(async (v) => {
         </Button>
       </div>
 
-      <form id="server-form" class="flex flex-col gap-3" @submit="onSubmit">
+      <form v-if="phase === 'form'" id="server-form" class="flex flex-col gap-3" @submit="onSubmit">
         <FieldGroup>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <VeeField v-slot="{componentField, errors}" name="name" validateOnChange>
@@ -390,15 +501,45 @@ const onSubmit = handleSubmit(async (v) => {
         <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
       </form>
 
+
+      <div v-else class="flex flex-col gap-4 py-1">
+        <div class="flex flex-col gap-1">
+          <span class="text-base font-medium">{{ t("muserver.creator.progressTitle") }}</span>
+          <span class="text-xs text-muted-foreground">{{ stageText }}</span>
+        </div>
+
+        <Stepper :model-value="stepIndex" class="w-full items-center">
+          <StepperItem v-for="(s, i) in steps" :key="s.key" :step="i + 1" class="flex-1">
+            <StepperTrigger class="flex-1">
+              <StepperIndicator>{{ i + 1 }}</StepperIndicator>
+              <StepperTitle class="whitespace-nowrap">{{ t(s.title) }}</StepperTitle>
+            </StepperTrigger>
+            <StepperSeparator v-if="i < steps.length - 1"/>
+          </StepperItem>
+        </Stepper>
+
+        <Progress :model-value="percent"/>
+
+        <p v-if="progressError" class="text-sm text-red-600">
+          {{ t("muserver.creator.stage.error") }}: {{ progressError }}
+        </p>
+        <p v-else class="text-xs text-muted-foreground">{{ t("muserver.creator.progressHint") }}</p>
+      </div>
+
       <DialogFooter>
-        <Button variant="outline" @click="isOpen = false">{{ t("muserver.creator.cancel") }}</Button>
-        <Button
-            class="bg-green-600 hover:bg-green-700"
-            type="submit"
-            form="server-form"
-            :disabled="submitting || noEnv"
-        >
-          {{ submitting ? t("muserver.creator.submitting") : t("muserver.creator.submit") }}
+        <template v-if="phase === 'form'">
+          <Button variant="outline" @click="isOpen = false">{{ t("muserver.creator.cancel") }}</Button>
+          <Button
+              class="bg-green-600 hover:bg-green-700"
+              type="submit"
+              form="server-form"
+              :disabled="submitting || noEnv"
+          >
+            {{ submitting ? t("muserver.creator.submitting") : t("muserver.creator.submit") }}
+          </Button>
+        </template>
+        <Button v-else variant="outline" @click="isOpen = false">
+          {{ t("muserver.creator.background") }}
         </Button>
       </DialogFooter>
     </DialogContent>

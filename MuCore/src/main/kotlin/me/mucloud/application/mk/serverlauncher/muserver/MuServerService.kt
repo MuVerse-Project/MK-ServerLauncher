@@ -72,6 +72,19 @@ object MuServerService {
         )
     }
 
+    /**
+     * 创建进度。
+     *
+     * 部署是后台跑的，前端拿 `msid` 轮询这条：`{percent, stage, error}`。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    fun getCreateProgress(msid: String, cid: Long = Random.nextCallId()): MuPacket{
+        val progress = ServerPool.getCreateProgress(msid)
+            ?: return MuMsgWarnPacket("No create progress for $msid", cid)
+        return MuMsgInfoPacket(gson.toJson(progress), cid)
+    }
+
     fun createMuServer(ms: MCJEServer, cid: Long = Random.nextCallId()): MuPacket{
         val callback = ServerPool.regMuServer(ms)
         return if(callback.isOk){

@@ -134,13 +134,20 @@ class MCJEServer(
      *
      * @since VoidLand V0 | DEV.1
      */
-    fun deploy() {
+    fun deploy(onProgress: (Int, String) -> Unit = { _, _ -> }) {
         info(LOG_PREFIX, "MuServer ${msi.msid} start deploying...")
+
+        onProgress(10, "preparing")
 
         // 目录要先建出来：core.jar 与 eula.txt 都落在这里
         msi.msl.mkdirs()
 
+        // 这一步是真正的大头：从上游下载核心（几十兆），进度不细分字节，
+        // 只用阶段告诉前端「还在这儿」，免得以为卡死了。
+        onProgress(20, "downloading")
         val rawCore = msi.type.getCoreFile(msi.version)
+
+        onProgress(70, "installing")
         rawCore.copyTo(instance, overwrite = true)
 
         msi.msl.resolve("eula.txt").writeText(
@@ -151,6 +158,22 @@ class MCJEServer(
         )
 
         msc.tryLoad()
+        onProgress(90, "saving")
+    }
+
+    /**
+     * 部署完成：把状态从 [ServerStatus.CREATING] 推到 [ServerStatus.STOPPED]。
+     *
+     * 少了这一步，新建的服务器会一直显示「创建中」，而前端的启动 / 删除都要求 stopped，
+     * 等于创建完就卡在那儿动不了。
+     */
+    fun markDeployed() {
+        if (mss == ServerStatus.CREATING) mss = ServerStatus.STOPPED
+    }
+
+    /** 部署失败：直接落到 ERROR，别让它挂在创建中。 */
+    fun markDeployFailed() {
+        if (mss == ServerStatus.CREATING) mss = ServerStatus.ERROR
     }
 
     fun runMuTasks(): CompletableFuture<Void> {

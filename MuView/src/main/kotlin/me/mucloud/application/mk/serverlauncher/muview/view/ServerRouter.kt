@@ -37,6 +37,10 @@ fun Application.initServerRoute() {
                 val type: String by call.parameters
                 call.respond(MuServerService.getAvailableVersions(type))
             }
+            get("createProgress/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.getCreateProgress(msid))
+            }
             get("list") {
                 call.respond(MuServerService.getServerList())
             }
