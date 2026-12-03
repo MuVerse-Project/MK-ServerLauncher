@@ -59,20 +59,34 @@ object MuHTTPClient {
     fun getJsonArray(url: String, key: String): JsonArray = getJsonObject(url).getAsJsonArray(key)
 
     /**
-     * File Downloader
+     * 下载文件，按 64 KB 回调进度。
      *
-     * @since VoidLand V0 | DEV.1
+     * `onProgress(已下载字节, 总字节)`；总字节拿不到时（chunked 响应）传 -1。
+     * 失败（非 2xx、连接中断）直接抛，调用方负责把半截文件删掉。
+     *
+     * @since VoidLand V0 | DEV.2
      */
-    fun downloadFile(url: String, file: File) {
+    fun downloadFile(url: String, file: File, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
         val request = Request.Builder().url(url).build()
-        instance.newCall(request).execute().use { i ->
-            i.body.byteStream().use { s ->
-                if (!file.exists()) { file.createNewFile() }
-                check(file.isFile) { "Target $file is not a file" }
-                info("MuClient", "Downloading $url to ${file.name}")
-                file.outputStream().use(s::copyTo)
-                info("MuClient", "Downloaded $url to ${file.name}")
+        instance.newCall(request).execute().use { response ->
+            check(response.isSuccessful) { "HTTP ${response.code} when downloading $url" }
+            val body = response.body
+            val total = body.contentLength()
+            file.parentFile?.mkdirs()
+            body.byteStream().use { input ->
+                file.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var downloaded = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        onProgress(downloaded, total)
+                    }
+                }
             }
+            info("MuClient", "Downloaded $url to ${file.name}")
         }
     }
 }

@@ -1,6 +1,7 @@
 package me.mucloud.application.mk.serverlauncher.muserver
 
 import com.google.gson.JsonElement
+import me.mucloud.application.mk.serverlauncher.mucore.MuAppDir
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuHTTPClient
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.err
 import java.io.File
@@ -13,16 +14,23 @@ object StandardMCJEServerTypes {
     private const val FOLIA_API = "https://fill.papermc.io/v3/projects/folia"
     private const val LEAVES_API = "https://api.leavesmc.org/v2/projects/leaves"
 
-    private fun downloadToTemp(url: String, prefix: String): File {
-        val dir = File("cache")
-        if (!dir.exists()) dir.mkdirs()
+    /**
+     * 下载核心到缓存目录。
+     *
+     * `onProgress(已下载, 总字节)` 一路透传给 [MuHTTPClient.downloadFile]；
+     * 缓存目录改走 `MuAppDir`（以前是 `File("cache")`，从哪儿启动就落在哪儿）；下载中途失败会把半截文件删掉。
+     */
+    private fun downloadToTemp(url: String, prefix: String, onProgress: (Long, Long) -> Unit): File {
+        val dir = MuAppDir.root.resolve("cache").toFile()
+        dir.mkdirs()
         val target = File(dir, "$prefix-core.jar")
-        URL(url).openStream().use { input ->
-            target.outputStream().use { output ->
-                input.copyTo(output)
-            }
+        return try {
+            MuHTTPClient.downloadFile(url, target, onProgress)
+            target
+        } catch (e: Exception) {
+            target.delete()
+            throw e
         }
-        return target
     }
 
     val VANILLA = object : MCJEServerType("vanilla", false, "Vanilla", "Minecraft 原生服务器核心") {
@@ -40,12 +48,12 @@ object StandardMCJEServerTypes {
             return tmpMeta.keys.toList()
         }
 
-        override fun getCoreFile(vercode: String): File {
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File {
             val targetURL: String? = tmpMeta[vercode]
             check(!targetURL.isNullOrBlank()) {
                 err("StandardMCJEServerTypeURLFetcher", "Core file \"$vercode\" does not exist.")
             }
-            return downloadToTemp(targetURL, "mcjeserver-vanilla")
+            return downloadToTemp(targetURL, "mcjeserver-vanilla", onProgress)
         }
 
         override fun getSettingFiles(): List<String> = emptyList()
@@ -59,12 +67,12 @@ object StandardMCJEServerTypes {
                 .flatMap { (_, group) -> group.asJsonArray.map(JsonElement::getAsString) }
                 .distinct()
 
-        override fun getCoreFile(vercode: String): File{
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File{
             val raw = MuHTTPClient.getJsonObject("$PAPER_API/versions/$vercode/builds/latest")
                 .getAsJsonObject("downloads")
                 .getAsJsonObject("server:default")
                 .get("url").asString
-            return downloadToTemp(raw, "mcjeserver-paper")
+            return downloadToTemp(raw, "mcjeserver-paper", onProgress)
         }
 
         override fun getSettingFiles(): List<String> = emptyList()
@@ -77,12 +85,12 @@ object StandardMCJEServerTypes {
                 .flatMap { (_, group) -> group.asJsonArray.map(JsonElement::getAsString) }
                 .distinct()
 
-        override fun getCoreFile(vercode: String): File {
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File {
             val raw = MuHTTPClient.getJsonObject("$FOLIA_API/versions/$vercode/builds/latest")
                 .getAsJsonObject("downloads")
                 .getAsJsonObject("server:default")
                 .get("url").asString
-            return downloadToTemp(raw, "mcjeserver-folia")
+            return downloadToTemp(raw, "mcjeserver-folia", onProgress)
         }
 
         override fun getSettingFiles(): List<String> = emptyList() // todo: Folia Server Specified Setting File Structure
@@ -93,7 +101,7 @@ object StandardMCJEServerTypes {
             MuHTTPClient.getJsonArray(LEAVES_API, "versions")
                 .map { it.asString }
 
-        override fun getCoreFile(vercode: String): File {
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File {
             // /versions/{ver} 回的是 { builds: [1, 2, 3, ...] }，取最后一个 build 再问下载地址
             val latestBuild = MuHTTPClient.getJsonObject("$LEAVES_API/versions/$vercode")
                 .getAsJsonArray("builds").last().asInt
@@ -101,7 +109,7 @@ object StandardMCJEServerTypes {
                 .getAsJsonObject("downloads")
                 .getAsJsonObject("application")
                 .get("url").asString
-            return downloadToTemp(raw, "mcjeserver-leaves")
+            return downloadToTemp(raw, "mcjeserver-leaves", onProgress)
         }
 
         override fun getSettingFiles(): List<String> = emptyList()
@@ -109,7 +117,7 @@ object StandardMCJEServerTypes {
 
     val UNKNOWN = object : MCJEServerType("unknown", false, "Unknown", "未知") {
         override fun getAvailableVersions(): List<String> = emptyList()
-        override fun getCoreFile(vercode: String): File {
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File {
             err("StandardMCJEServerTypeURLFetcher", "UNKNOWN SERVER TYPE IS NOT SUPPORTED!")
             throw UnsupportedOperationException()
         }

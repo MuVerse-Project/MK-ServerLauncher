@@ -145,7 +145,13 @@ class MCJEServer(
         // 这一步是真正的大头：从上游下载核心（几十兆），进度不细分字节，
         // 只用阶段告诉前端「还在这儿」，免得以为卡死了。
         onProgress(20, "downloading")
-        val rawCore = msi.type.getCoreFile(msi.version)
+        val rawCore = msi.type.getCoreFile(msi.version) { downloaded, total ->
+            // 下载占 20 - 70 这 50 个点；总字节拿不到时就让进度停在起点，别乱跳
+            if (total > 0) {
+                val ratio = (downloaded.toDouble() / total).coerceIn(0.0, 1.0)
+                onProgress((20 + ratio * 50).toInt(), "downloading")
+            }
+        }
 
         onProgress(70, "installing")
         rawCore.copyTo(instance, overwrite = true)
