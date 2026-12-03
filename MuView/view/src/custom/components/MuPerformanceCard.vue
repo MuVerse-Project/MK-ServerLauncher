@@ -82,7 +82,7 @@ const TotalServerCountShown = computed(() => Math.round(TotalServerCountAnime.va
         <div class="flex min-w-0 flex-col">
           <span class="text-xs text-muted-foreground">{{ $t("muPerformanceCard.server.total") }}</span>
           <span class="truncate text-lg font-semibold">
-            <skeleton v-if="onLoading" class="inline-block h-5 w-8 align-middle" />
+            <Skeleton v-if="onLoading" class="inline-block h-5 w-8 align-middle" />
             <template v-else>{{ TotalServerCountShown }}</template>
           </span>
         </div>
@@ -96,7 +96,7 @@ const TotalServerCountShown = computed(() => Math.round(TotalServerCountAnime.va
         <div class="flex min-w-0 flex-col">
           <span class="text-xs text-muted-foreground">{{ $t("muPerformanceCard.server.online") }}</span>
           <span class="truncate text-lg font-semibold">
-            <skeleton v-if="onLoading" class="inline-block h-5 w-8 align-middle" />
+            <Skeleton v-if="onLoading" class="inline-block h-5 w-8 align-middle" />
             <template v-else>{{ OnlineServerCountShown }}</template>
           </span>
         </div>
@@ -110,7 +110,7 @@ const TotalServerCountShown = computed(() => Math.round(TotalServerCountAnime.va
         <div class="flex min-w-0 flex-col">
           <span class="text-xs text-muted-foreground">{{ $t("muPerformanceCard.server.stopped") }}</span>
           <span class="truncate text-lg font-semibold">
-            <skeleton v-if="onLoading" class="inline-block h-5 w-8 align-middle" />
+            <Skeleton v-if="onLoading" class="inline-block h-5 w-8 align-middle" />
             <template v-else>{{ StoppedServerCountShown }}</template>
           </span>
         </div>
@@ -124,7 +124,7 @@ const TotalServerCountShown = computed(() => Math.round(TotalServerCountAnime.va
         <div class="flex min-w-0 flex-col">
           <span class="text-xs text-muted-foreground">{{ $t("muPerformanceCard.performance.cpu") }}</span>
           <span class="whitespace-nowrap text-lg font-semibold">
-            <skeleton v-if="onLoading" class="inline-block h-5 w-12 align-middle" />
+            <Skeleton v-if="onLoading" class="inline-block h-5 w-12 align-middle" />
             <template v-else>{{ CpuUsage.toFixed(2) }}%</template>
           </span>
         </div>
@@ -138,7 +138,7 @@ const TotalServerCountShown = computed(() => Math.round(TotalServerCountAnime.va
         <div class="flex min-w-0 flex-col">
           <span class="text-xs text-muted-foreground">{{ $t("muPerformanceCard.performance.mem") }}</span>
           <span class="whitespace-nowrap text-lg font-semibold">
-            <skeleton v-if="onLoading" class="inline-block h-5 w-12 align-middle" />
+            <Skeleton v-if="onLoading" class="inline-block h-5 w-12 align-middle" />
             <template v-else>{{ MemUsage.toFixed(2) }}%</template>
           </span>
         </div>
@@ -160,21 +160,21 @@ const TotalServerCountShown = computed(() => Math.round(TotalServerCountAnime.va
             <div class="flex items-center justify-between py-3 first:pt-0">
               <span class="text-sm">{{ $t("muPerformanceCard.server.online") }}</span>
               <span class="whitespace-nowrap text-sm font-semibold">
-                <skeleton v-if="onLoading" class="inline-block h-4 w-8 align-middle" />
+                <Skeleton v-if="onLoading" class="inline-block h-4 w-8 align-middle" />
                 <template v-else>{{ OnlineServerCount }}</template>
               </span>
             </div>
             <div class="flex items-center justify-between py-3">
               <span class="text-sm">{{ $t("muPerformanceCard.server.stopped") }}</span>
               <span class="whitespace-nowrap text-sm font-semibold">
-                <skeleton v-if="onLoading" class="inline-block h-4 w-8 align-middle" />
+                <Skeleton v-if="onLoading" class="inline-block h-4 w-8 align-middle" />
                 <template v-else>{{ StoppedServerCount }}</template>
               </span>
             </div>
             <div class="flex items-center justify-between py-3 last:pb-0">
               <span class="text-sm">{{ $t("muPerformanceCard.server.total") }}</span>
               <span class="whitespace-nowrap text-sm font-semibold">
-                <skeleton v-if="onLoading" class="inline-block h-4 w-8 align-middle" />
+                <Skeleton v-if="onLoading" class="inline-block h-4 w-8 align-middle" />
                 <template v-else>{{ TotalServerCount }}</template>
               </span>
             </div>
@@ -195,14 +195,14 @@ const TotalServerCountShown = computed(() => Math.round(TotalServerCountAnime.va
             <div class="flex items-center justify-between gap-4 py-3 first:pt-0">
               <span class="shrink-0 text-sm">{{ $t("muPerformanceCard.appInfo.coreLabel") }}</span>
               <span class="truncate text-sm font-semibold">
-                <skeleton v-if="onLoading" class="inline-block h-4 w-24 align-middle" />
+                <Skeleton v-if="onLoading" class="inline-block h-4 w-24 align-middle" />
                 <template v-else>{{ MuCoreName }}</template>
               </span>
             </div>
             <div class="flex items-center justify-between gap-4 py-3 last:pb-0">
               <span class="shrink-0 text-sm">{{ $t("muPerformanceCard.appInfo.versionLabel") }}</span>
               <span class="truncate text-sm font-semibold">
-                <skeleton v-if="onLoading" class="inline-block h-4 w-24 align-middle" />
+                <Skeleton v-if="onLoading" class="inline-block h-4 w-24 align-middle" />
                 <template v-else>{{ MuCoreVer }}</template>
               </span>
             </div>
