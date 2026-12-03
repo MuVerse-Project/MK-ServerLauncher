@@ -3,6 +3,7 @@ package me.mucloud.application.mk.serverlauncher.muserver
 import me.mucloud.application.mk.serverlauncher.MuCoreMini.gson
 import me.mucloud.application.mk.serverlauncher.mupacket.api.MuPacket
 import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgErrPacket
+import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgInfoPacket
 import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgOKPacket
 import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgWarnPacket
 import me.mucloud.application.mk.serverlauncher.mupacket.mucore.muserver.MuServerInfoPacket
@@ -32,7 +33,7 @@ object MuServerService {
             .map {
                 mapOf("ID" to it.id, "NAME" to it.name, "DESC" to it.desc)
             }
-        return MuMsgOKPacket(gson.toJson(target), cid)
+        return MuMsgInfoPacket(gson.toJson(target), cid)
     }
 
     /** 版本列表走的是外部接口（Mojang / PaperMC / Leaves），缓存一小会儿，别每次切类型都打一遍上游 */
@@ -56,14 +57,14 @@ object MuServerService {
         val now = System.currentTimeMillis()
         versionCache[typeId]?.let { (at, list) ->
             if (now - at < VERSION_TTL_MS) {
-                return MuMsgOKPacket(gson.toJson(list), cid)
+                return MuMsgInfoPacket(gson.toJson(list), cid)
             }
         }
 
         return runCatching { type.value!!.getAvailableVersions() }.fold(
             onSuccess = { list ->
                 versionCache[typeId] = now to list
-                MuMsgOKPacket(gson.toJson(list), cid)
+                MuMsgInfoPacket(gson.toJson(list), cid)
             },
             onFailure = { e ->
                 MuMsgErrPacket("Fetch versions of $typeId failed: ${e.message}", cid)

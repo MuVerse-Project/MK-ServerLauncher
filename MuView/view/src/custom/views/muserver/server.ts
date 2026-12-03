@@ -97,7 +97,7 @@ export const refreshMuServerList = () =>
 export const fetchMuServerTypes = (): Promise<MuServerType[]> =>
     MuHttpClient.get<MuMsgPacket>("api/v1/server/availableType").then((r) => {
         const msg = dataOf<{ type?: string; msg?: string }>(r);
-        if (!msg || msg.type !== "OK" || !msg.msg) return [] as MuServerType[];
+        if (!msg || (msg.type !== "OK" && msg.type !== "INFO") || !msg.msg) return [] as MuServerType[];
         try {
             const parsed = JSON.parse(msg.msg);
             if (!Array.isArray(parsed)) return [] as MuServerType[];
@@ -124,7 +124,7 @@ export const fetchMuServerVersions = (type: string): Promise<string[]> =>
     MuHttpClient.get<MuMsgPacket>(`api/v1/server/availableVersion/${encodeURIComponent(type)}`)
         .then((r) => {
             const msg = dataOf<{ type?: string; msg?: string }>(r)
-            if (!msg || msg.type !== "OK" || !msg.msg) return [] as string[]
+            if (!msg || (msg.type !== "OK" && msg.type !== "INFO") || !msg.msg) return [] as string[]
             try {
                 const parsed = JSON.parse(msg.msg)
                 return Array.isArray(parsed) ? parsed as string[] : []
