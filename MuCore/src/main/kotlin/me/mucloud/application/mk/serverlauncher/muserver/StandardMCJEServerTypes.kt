@@ -53,15 +53,17 @@ object StandardMCJEServerTypes {
 
     val PAPER = object : MCJEServerType("paper", false, "PaperSpigot", "基于 Spigot 分支的高性能服务端核心") {
         override fun getAvailableVersions(): List<String> =
-            MuHTTPClient.getJsonArray(PAPER_API, "versions")
-                .flatMap { it.asJsonArray.map(JsonElement::getAsString) } // todo: Check Required.
-                .toList()
+            // v3 的 /projects/paper 回的是 { project: {...}, versions: { "26.3": ["26.3"], "1.21": ["1.21.11", ...] } }
+            MuHTTPClient.getJsonObject(PAPER_API, "versions")
+                .entrySet()
+                .flatMap { (_, group) -> group.asJsonArray.map(JsonElement::getAsString) }
+                .distinct()
 
         override fun getCoreFile(vercode: String): File{
-            var raw = MuHTTPClient.getJsonObject("$PAPER_API/versions/$vercode/build/latest")
-                .asJsonObject["downloads"]
-                .asJsonObject["url"]
-                .asString
+            val raw = MuHTTPClient.getJsonObject("$PAPER_API/versions/$vercode/builds/latest")
+                .getAsJsonObject("downloads")
+                .getAsJsonObject("server:default")
+                .get("url").asString
             return downloadToTemp(raw, "mcjeserver-paper")
         }
 
@@ -70,15 +72,16 @@ object StandardMCJEServerTypes {
 
     val FOLIA = object : MCJEServerType("folia", false, "Folia", "基于 PaperSpigot 的多线程高性能服务器端核心") {
         override fun getAvailableVersions(): List<String> =
-            MuHTTPClient.getJsonArray(FOLIA_API, "versions")
-                .flatMap { it.asJsonArray.map(JsonElement::getAsString) }
-                .toList()
+            MuHTTPClient.getJsonObject(FOLIA_API, "versions")
+                .entrySet()
+                .flatMap { (_, group) -> group.asJsonArray.map(JsonElement::getAsString) }
+                .distinct()
 
         override fun getCoreFile(vercode: String): File {
             val raw = MuHTTPClient.getJsonObject("$FOLIA_API/versions/$vercode/builds/latest")
-                .asJsonObject["downloads"]
-                .asJsonObject["url"]
-                .asString
+                .getAsJsonObject("downloads")
+                .getAsJsonObject("server:default")
+                .get("url").asString
             return downloadToTemp(raw, "mcjeserver-folia")
         }
 
@@ -91,10 +94,13 @@ object StandardMCJEServerTypes {
                 .map { it.asString }
 
         override fun getCoreFile(vercode: String): File {
+            // /versions/{ver} 回的是 { builds: [1, 2, 3, ...] }，取最后一个 build 再问下载地址
             val latestBuild = MuHTTPClient.getJsonObject("$LEAVES_API/versions/$vercode")
-                .asJsonObject["builds"]
-                .asJsonArray.toList().last()
-            val raw = "$LEAVES_API/versions/$vercode/build/$latestBuild/application"
+                .getAsJsonArray("builds").last().asInt
+            val raw = MuHTTPClient.getJsonObject("$LEAVES_API/versions/$vercode/builds/$latestBuild")
+                .getAsJsonObject("downloads")
+                .getAsJsonObject("application")
+                .get("url").asString
             return downloadToTemp(raw, "mcjeserver-leaves")
         }
 
