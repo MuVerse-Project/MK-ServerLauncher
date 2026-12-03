@@ -160,10 +160,24 @@ const loadOptions = async () => {
   }
 }
 
-const onOpenChange = async (open: boolean) => {
-  if (!open) return
+const opening = ref(false)
+
+/**
+ * 先把核心类型与环境拉回来，再开窗。
+ *
+ * 以前是「开了窗再去拉」，第一次打开时列表还是空的，会先闪一条「没有可用 Java 环境」，
+ * 等请求回来才消失——看着就像环境丢了。
+ */
+const openDialog = async () => {
+  if (opening.value) return
+  opening.value = true
   error.value = ""
-  await loadOptions()
+  try {
+    await loadOptions()
+  } finally {
+    opening.value = false
+  }
+  isOpen.value = true
 }
 
 const goEnv = () => {
@@ -206,8 +220,8 @@ const onSubmit = handleSubmit(async (v) => {
 </script>
 
 <template>
-  <Dialog v-model:open="isOpen" @update:open="onOpenChange">
-    <Button class="bg-green-600 hover:bg-green-700" size="sm" @click="isOpen = true">
+  <Dialog v-model:open="isOpen">
+    <Button class="bg-green-600 hover:bg-green-700" size="sm" :disabled="opening" @click="openDialog">
       <Plus/>
       {{ t("muserver.creator.button") }}
     </Button>

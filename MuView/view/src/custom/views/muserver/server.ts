@@ -100,7 +100,15 @@ export const fetchMuServerTypes = (): Promise<MuServerType[]> =>
         if (!msg || msg.type !== "OK" || !msg.msg) return [] as MuServerType[];
         try {
             const parsed = JSON.parse(msg.msg);
-            return Array.isArray(parsed) ? parsed as MuServerType[] : [];
+            if (!Array.isArray(parsed)) return [] as MuServerType[];
+            // 字段名两边都兜：后端的 serializer 给的是 ID/NAME/DESC，反射出来的可能是小写
+            return (parsed as Array<Record<string, unknown>>)
+                .map((item) => ({
+                    ID: String(item.ID ?? item.id ?? ""),
+                    NAME: String(item.NAME ?? item.name ?? ""),
+                    DESC: String(item.DESC ?? item.desc ?? ""),
+                }))
+                .filter((item) => item.ID !== "");
         } catch {
             return [] as MuServerType[];
         }
