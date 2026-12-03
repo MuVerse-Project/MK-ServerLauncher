@@ -26,9 +26,12 @@ object MuServerService {
     fun getAvailableServerTypes(cid: Long = Random.nextCallId()): MuPacket{
         // 字段名显式写死：List 里装的是匿名子类，gson 不一定还认 MCJEServerType 上注册的 serializer，
         // 一旦按运行时类型反射出来就变成小写 id / name / desc，前端读 ID / NAME 全空。
-        val target = ServerPool.getAvailableTypes().map {
-            mapOf("ID" to it.id, "NAME" to it.name, "DESC" to it.desc)
-        }
+        // UNKNOWN 只是 ImportMuServer 判断不出类型时的占位，不该出现在「创建服务器」的选项里。
+        val target = ServerPool.getAvailableTypes()
+            .filter { it.id != "unknown" }
+            .map {
+                mapOf("ID" to it.id, "NAME" to it.name, "DESC" to it.desc)
+            }
         return MuMsgOKPacket(gson.toJson(target), cid)
     }
 

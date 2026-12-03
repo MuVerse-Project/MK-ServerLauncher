@@ -108,7 +108,7 @@ export const fetchMuServerTypes = (): Promise<MuServerType[]> =>
                     NAME: String(item.NAME ?? item.name ?? ""),
                     DESC: String(item.DESC ?? item.desc ?? ""),
                 }))
-                .filter((item) => item.ID !== "");
+                .filter((item) => item.ID !== "" && item.ID !== "unknown");
         } catch {
             return [] as MuServerType[];
         }
