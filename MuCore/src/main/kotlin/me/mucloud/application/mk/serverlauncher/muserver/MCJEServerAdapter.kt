@@ -21,7 +21,6 @@ import java.lang.reflect.Type
  * 重启之后列表就是空的。补齐 `JsonDeserializer`，type / env 靠池子里的注册表反查。
  *
  * @since VoidLand V0 | DEV.2
- * @author Mu_Mu
  */
 object MCJEServerAdapter : JsonSerializer<MCJEServer>, JsonDeserializer<MCJEServer> {
 
