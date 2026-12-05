@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, nextTick, onMounted, onUnmounted, ref, watch} from "vue";
+import {computed, nextTick, onMounted, onUnmounted, ref} from "vue";
 import {useRoute, useRouter} from "vue-router";
 import {useI18n} from "vue-i18n";
 import {Button} from "@shadcn/button";
@@ -12,18 +12,7 @@ import {
   statusColor,
   statusKey,
   stopMuServer,
-  updateMuServer,
 } from "@view/muserver/server.ts";
-import {MuEnvList, refreshMuEnvList} from "@view/muenv/muenv.ts";
-import {Input} from "@shadcn/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from "@shadcn/select";
-import {toast} from "vue-sonner";
 
 const {t} = useI18n()
 const route = useRoute();
@@ -68,11 +57,8 @@ const scrollToBottom = async () => {
  * `mucore.muserver:status` 的 MP_DATA 是 `{ MS_ID, MS_OP: number }`；
  * `mucore.muserver:console.log` 的 MS_OP 才是 `{ lvl, msg }`。
  */
-const poll = () => {
-  if (!ws) return;
-  const raw: any = ws.getMsg();
-  if (!raw) return;
-  const data = raw.MP_DATA;
+const handleMsg = (raw: any) => {
+  const data = raw?.MP_DATA;
   if (!data) return;
   const op = data.MS_OP;
   if (op === undefined || op === null) return;
@@ -80,7 +66,23 @@ const poll = () => {
     if (server.value) server.value.status = op;
   } else if (typeof op === "object" && typeof op.msg === "string") {
     pushLog(String(op.lvl ?? "INFO"), op.msg);
+  }
+};
+
+/**
+ * 把队列里的包一次取干净。
+ *
+ * 以前每次只取一条：`getMsg()` 只保留最新消息，日志连发时前几条直接被盖掉，
+ * 一秒钟只处理一条也就成了漏日志的第二个原因。
+ */
+const poll = () => {
+  if (!ws) return;
+  try {
+    let raw: any;
+    while ((raw = ws.getMsg())) handleMsg(raw);
     scrollToBottom();
+  } catch (e) {
+    console.warn("[MuView] server ws error:", e);
   }
 };
 
@@ -96,76 +98,7 @@ const onForceStop = () => stopMuServer(msid, true);
 const goBack = () => router.push("/server");
 
 
-// ---------------- 服务器设置 ----------------
-const envs = computed(() => MuEnvList.value)
-const canEdit = computed(() => server.value?.status === ServerStatusCode.STOPPED)
-const saving = ref(false)
-const settingsError = ref("")
-const settings = ref({
-  port: 25565,
-  minMemory: 1024,
-  maxMemory: 2048,
-  hasGui: false,
-  jvmFlags: "",
-  env: "",
-})
-
-const syncSettings = () => {
-  const s = server.value
-  if (!s) return
-  settings.value = {
-    port: s.port ?? 25565,
-    minMemory: s.minMemory ?? 1024,
-    maxMemory: s.maxMemory ?? 2048,
-    hasGui: s.hasGui ?? false,
-    jvmFlags: s.jvmFlags ?? "",
-    env: s.env ?? "",
-  }
-}
-
-watch(server, syncSettings, {immediate: true})
-
-const saveSettings = async () => {
-  const s = server.value
-  if (!s || !canEdit.value || saving.value) return
-  settingsError.value = ""
-
-  const f = settings.value
-  if (!Number.isInteger(f.port) || f.port < 1 || f.port > 65535) {
-    settingsError.value = t("muserver.detail.portRange")
-    return
-  }
-  if (f.minMemory <= 0 || f.maxMemory <= 0) {
-    settingsError.value = t("muserver.detail.memoryOrder")
-    return
-  }
-  if (f.minMemory > f.maxMemory) {
-    settingsError.value = t("muserver.detail.memoryOrder")
-    return
-  }
-
-  saving.value = true
-  try {
-    const ok = await updateMuServer(s.msid, {
-      env: f.env,
-      MSSC: {
-        minMemory: f.minMemory,
-        maxMemory: f.maxMemory,
-        hasGui: f.hasGui,
-        jvmFlags: f.jvmFlags.trim(),
-        port: f.port,
-      },
-    })
-    if (ok) {
-      toast.success(t("muserver.detail.saved"))
-      await refreshMuServerList()
-    } else {
-      settingsError.value = t("muserver.detail.saveFailed")
-    }
-  } finally {
-    saving.value = false
-  }
-}
+const goSettings = () => router.push(`/server/${encodeURIComponent(msid)}/settings`);
 
 onMounted(async () => {
   await refreshMuServerList();
@@ -220,52 +153,12 @@ onUnmounted(() => {
     </div>
 
 
-    <div class="flex flex-col gap-3">
-      <div class="flex items-center gap-3 flex-wrap">
-        <span class="font-bold">{{ t("muserver.detail.settings") }}</span>
-        <span v-if="!canEdit" class="text-xs text-amber-600">{{ t("muserver.detail.settingsHint") }}</span>
-        <Button class="ml-auto" size="sm" :disabled="!canEdit || saving" @click="saveSettings">
-          {{ t("muserver.detail.save") }}
-        </Button>
-      </div>
-
-      <div class="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
-        <label class="flex flex-col gap-1">
-          <span class="text-xs text-muted-foreground">{{ t("muserver.detail.port") }}</span>
-          <Input v-model.number="settings.port" type="number" min="1" max="65535" :disabled="!canEdit"/>
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-xs text-muted-foreground">{{ t("muserver.detail.env") }}</span>
-          <Select v-model="settings.env" :disabled="!canEdit">
-            <SelectTrigger class="w-full">
-              <SelectValue :placeholder="t('muserver.detail.env')"/>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="e in envs" :key="e.EV_NAME" :value="e.EV_NAME">
-                {{ e.EV_NAME }} ({{ e.EV_VER }})
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-xs text-muted-foreground">{{ t("muserver.detail.minMemory") }}</span>
-          <Input v-model.number="settings.minMemory" type="number" min="1" :disabled="!canEdit"/>
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-xs text-muted-foreground">{{ t("muserver.detail.maxMemory") }}</span>
-          <Input v-model.number="settings.maxMemory" type="number" min="1" :disabled="!canEdit"/>
-        </label>
-        <label class="flex flex-col gap-1 md:col-span-2">
-          <span class="text-xs text-muted-foreground">{{ t("muserver.detail.jvmFlags") }}</span>
-          <Input v-model="settings.jvmFlags" type="text" :disabled="!canEdit"/>
-        </label>
-        <label class="flex items-center gap-2">
-          <input v-model="settings.hasGui" type="checkbox" :disabled="!canEdit"/>
-          {{ t("muserver.detail.hasGui") }}
-        </label>
-      </div>
-
-      <p v-if="settingsError" class="text-sm text-red-600">{{ settingsError }}</p>
+    <div class="flex items-center gap-3 flex-wrap">
+      <span class="font-bold">{{ t("muserver.detail.settings") }}</span>
+      <span v-if="!isStopped" class="text-xs text-amber-600">{{ t("muserver.detail.settingsHint") }}</span>
+      <Button class="ml-auto" size="sm" variant="outline" @click="goSettings">
+        {{ t("muserver.detail.openSettings") }}
+      </Button>
     </div>
 
     <div class="flex flex-col gap-2">

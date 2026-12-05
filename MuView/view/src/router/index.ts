@@ -54,6 +54,12 @@ export const router = createRouter({
           name: 'ServerDetail',
           component: () => import('@view/muserver/ServerDetailView.vue'),
         },
+        {
+          // 服务器设置独立成页：详情页只留一个入口按钮，日志和状态不被表单挤下去
+          path: 'server/:msid/settings',
+          name: 'ServerSettings',
+          component: () => import('@view/muserver/ServerSettingsView.vue'),
+        },
       ],
     },
   ],

@@ -37,31 +37,31 @@ fun Application.initWebSocket() {
                 return@webSocket
             }
 
-            // 两条流必须并发跑：incoming.collect 会一直挂起等客户端消息，
-            // 放在它后面的 msec.collect 永远执行不到（旧实现的推送全哑就是这个原因）。
             val serverInst = callback.value!!
 
-            // 1) 服务端事件（状态 / 日志）推给前端
-            launch {
+            // 1) 服务端事件（状态 / 日志）由子协程推给前端
+            val pusher = launch {
                 serverInst.msec.collect { sendSerialized(it) }
             }
 
-            // 2) 客户端发来的包：同样走 MuPacketAPI 反序列化。
-            //    MuPacketAPI4TS 与 MuPacketAPI4KT 同属 MuPacketAPI，前端发来的包也是
-            //    MP_ID / MP_DATA / CID 的结构；可执行包就地 execute()，回包推回前端。
-            launch {
-                incoming.consumeAsFlow().collect { raw ->
-                    if (raw !is Frame.Text) return@collect
+            // 2) 客户端发来的包：**必须在这个块自己的协程里前台收**。
+            //    Ktor 的 webSocket {} 块一旦返回就会关掉连接——以前两条流都 launch 出去、
+            //    块立刻结束，结果握手 101 之后马上被 close，前端一帧也收不到（日志面板全空）。
+            try {
+                for (raw in incoming) {
+                    if (raw !is Frame.Text) continue
                     val parsed = runCatching {
                         MuPacketFactory.toPacket(gson.toJsonTree(raw.readText()).asJsonObject)
                     }.getOrElse { e ->
                         log.warn("WebSocket [Server] cannot parse client packet: ${e.message}")
-                        return@collect
+                        continue
                     }
                     if (parsed is ExecutableMuPacket) {
                         sendSerialized(parsed.execute())
                     }
                 }
+            } finally {
+                pusher.cancel()
             }
         }
     }

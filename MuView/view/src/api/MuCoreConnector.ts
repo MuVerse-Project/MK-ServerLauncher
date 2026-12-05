@@ -152,9 +152,17 @@ class MuHTTPClientBase{
  */
 class MuWSConnectionBase{
     private readonly base: WebSocket
-    private finalMSG: MuPacket | undefined
+    /**
+     * 消息队列。
+     *
+     * 以前只留「最新一条」，调用方每 500~1000ms 取一次，日志那种连发的包会被直接盖掉——
+     * 一条连接修好了，面板还是空的/漏的。现在改成队列，取一次消费一条，满了丢最旧的。
+     */
+    private readonly queue: (MuPacket | unknown)[] = []
+    private static readonly QUEUE_LIMIT = 1000
     private finalError: unknown
     private usingMuPacket: boolean
+
 
     constructor(api: string, usingMuPacket: boolean = true) {
         this.usingMuPacket = usingMuPacket
@@ -170,12 +178,11 @@ class MuWSConnectionBase{
             try {
                 if(usingMuPacket){
                     const rawMsg = JSON.parse(e.data)
-                    this.finalMSG = this.isMuPacketData(rawMsg) ? MuPacketRegistry.parse(rawMsg) : rawMsg
-                    this.finalError = undefined
+                    this.enqueue(this.isMuPacketData(rawMsg) ? MuPacketRegistry.parse(rawMsg) : rawMsg)
                 }else{
-                    this.finalMSG = e.data
-                    this.finalError = undefined
+                    this.enqueue(e.data)
                 }
+                this.finalError = undefined
             } catch (error) {
                 this.finalError = error
                 console.error(this.finalError)
@@ -198,17 +205,21 @@ class MuWSConnectionBase{
         );
     }
 
+    /** 入队；超过上限就丢最旧的一条，避免长时间不取把内存吃掉 */
+    private enqueue(msg: MuPacket | unknown) {
+        this.queue.push(msg)
+        if (this.queue.length > MuWSConnectionBase.QUEUE_LIMIT) {
+            this.queue.splice(0, this.queue.length - MuWSConnectionBase.QUEUE_LIMIT)
+        }
+    }
+
     public getMsg(): MuPacket | unknown {
         if (this.finalError != null) {
             throw this.finalError
         }
 
         if(this.isConnected()){
-            if(this.usingMuPacket){
-                return this.finalMSG as MuPacket
-            }else{
-                return this.finalMSG
-            }
+            return this.queue.shift()
         }else{
             return undefined
         }

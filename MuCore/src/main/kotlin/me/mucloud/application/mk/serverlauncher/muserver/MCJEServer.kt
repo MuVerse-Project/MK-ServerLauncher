@@ -275,26 +275,79 @@ class MCJEServer(
      * 只负责把状态推到 STOPPING 并发出 stop；最终 STOPPED 由 onProcessExit 收尾。
      * 不做超时强杀 —— 由用户从前端「强制关闭」按钮触发 [enforce]。
      *
+     * ## 为什么允许在 STOPPING 状态下重发
+     *
+     * 服务端刚 `Done` 的那一瞬间控制台还不稳，`stop` 可能被拒（实测 Paper 26.3 会抛
+     * `Command exception: /stop`）。以前一进 STOPPING 再点就直接 return，状态就永远卡在
+     * 「停止中」，只能等进程自己退。现在 STOPPING 下再点会重发一次，给用户一条退路。
+     *
+     * ## STARTING 阶段直接硬关
+     *
+     * 进程还没加载完，控制台指令大概率不认；这时候温柔地发 stop 等于等死，直接 destroyForcibly。
+     *
      * @param enforce 直接 destroyForcibly，对应 /api/v1/server/forcestop/{msid}
      * @since VoidLand V0 DEV.1
      */
     fun stopMuServer(enforce: Boolean = false) {
-        if (mss != ServerStatus.STARTING && mss != ServerStatus.RUNNING) return
-
         val gen = generation.get()
-        transition(ServerStatus.STOPPING, gen)
-        if (enforce) {
-            runCatching { msp.destroyForcibly() }
-        } else {
-            sendMessage("Server Stopping.")
-            sendCommand("stop")
+        when (mss) {
+            ServerStatus.STARTING -> {
+                info(LOG_PREFIX, "${msi.msid} stop requested while STARTING, force killing.")
+                transition(ServerStatus.STOPPING, gen)
+                runCatching { msp.destroyForcibly() }
+            }
+
+            ServerStatus.RUNNING -> {
+                transition(ServerStatus.STOPPING, gen)
+                requestStop(gen, enforce)
+            }
+
+            // 已经发过 stop 但进程没退：允许重发，别再锁死
+            ServerStatus.STOPPING -> requestStop(gen, enforce)
+
+            else -> return
         }
     }
 
     /**
-     * 重启：等旧进程真正退出后再起新的。
+     * 真正把 `stop` 送进 stdin。
      *
-     * 旧实现的 `msp.destroy(); runProcess()` 会在旧进程还没退时把新进程拉起来，撞端口。
+     * 不再先发一条装饰性的 `say`：那条在 Paper 26.3 上会 NPE（`getLevel()` 为空），
+     * 顺带把紧随其后的 `stop` 一起带崩。写完只留一条 MuLogger 记录。
+     *
+     * @since VoidLand V0 | DEV.3
+     */
+    private fun requestStop(gen: Int, enforce: Boolean) {
+        if (gen != generation.get()) return
+        if (enforce) {
+            info(LOG_PREFIX, "${msi.msid} force stopping.")
+            runCatching { msp.destroyForcibly() }
+            return
+        }
+
+        val writer = stdinWriter
+        if (writer == null) {
+            warn(LOG_PREFIX, "${msi.msid} stop requested but stdin is gone, force killing.")
+            runCatching { msp.destroyForcibly() }
+            return
+        }
+
+        runCatching {
+            writer.println("stop")
+            writer.flush()
+        }.onSuccess {
+            info(LOG_PREFIX, "${msi.msid} stop command sent. (gen=$gen)")
+        }.onFailure { e ->
+            warn(LOG_PREFIX, "${msi.msid} failed to send stop, force killing: ${e.message}")
+            runCatching { msp.destroyForcibly() }
+        }
+    }
+
+    /**
+     * 重启：先真的把旧进程停掉，等它退出后再起新的。
+     *
+     * 以前的实现只发了一条 `say Server Restarting.`，根本没发 `stop`，
+     * `msp.onExit().get()` 会永远等下去，状态就挂在 RESTARTING。
      *
      * @since VoidLand V0 | DEV.1
      */
@@ -303,12 +356,11 @@ class MCJEServer(
 
         val gen = generation.get()
         transition(ServerStatus.RESTARTING, gen)
-        sendMessage("Server Restarting.")
+        requestStop(gen, enforce = false)
 
         scope.launch {
             runCatching { msp.onExit().get() }
             if (gen != generation.get()) return@launch
-            // 旧进程已退出，走一次完整启动（新 generation）
             transition(ServerStatus.STOPPED, gen)
             startMuServer()
         }
