@@ -8,6 +8,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Contextual
@@ -29,10 +30,14 @@ import java.time.LocalDateTime
 import java.util.*
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.properties.Delegates
 
 private const val LOG_PREFIX: String = "MuServer"
+
+/** 自动重开前的等待，留一点时间让端口和世界锁释放 */
+private const val AUTO_RESTART_DELAY_MS: Long = 5000
 
 /**
  * 启动完成信号：`Done (3.214s)! For help, type "help"`
@@ -50,6 +55,9 @@ private val FAIL_RE = Regex(
 
 /** MuServer 事件流的缓冲深度；没有订阅者时按 DROP_OLDEST 丢弃，不阻塞发送方。 */
 private const val EVENT_BUFFER: Int = 256
+
+/** 留给新连接补发的日志行数；前端离开详情页时没人订阅 msec，日志会丢，靠这份补回去。 */
+private const val LOG_BACKLOG_LIMIT: Int = 500
 
 /** 收流用的调度器：都是阻塞 IO，单独开池，不占 Dispatchers.IO 的共享配额。 */
 private object Dispat {
@@ -93,6 +101,9 @@ class MCJEServer(
     // MuTasks
     val muTaskPool: MutableList<String> = mutableListOf()
 
+    /** 连续自动重开的次数；成功进 RUNNING 就清零 */
+    private val restartAttempts = AtomicInteger(0)
+
     // MuServer Event Channel
     // 带缓冲：没有订阅者时 tryEmit 直接丢弃最旧的，不会像无缓冲时那样把 emit 挂住
     val msec: MutableSharedFlow<MuPacket2View> = MutableSharedFlow(
@@ -100,6 +111,16 @@ class MCJEServer(
         extraBufferCapacity = EVENT_BUFFER,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
+
+    /**
+     * 最近的日志行。
+     *
+     * [msec] 的 `replay = 0`：前端离开详情页、连接一断，这期间 emit 的日志没有任何订阅者，
+     * 按 DROP_OLDEST 直接丢掉；回来时面板就只剩「空白」，得等下一次输出才有东西。
+     * 这里单独留一份滚动副本，新连接进来时先补发一遍。
+     */
+    private val logBacklog: ArrayDeque<MuServerLogPacket> = ArrayDeque()
+    private val logBacklogLock = Any()
 
     /**
      * 收流与状态转移都在这个作用域里跑。
@@ -260,6 +281,10 @@ class MCJEServer(
         }
         if (mss != ServerStatus.STOPPED) return
 
+        // 应用重启后内存里的状态会丢，上一次拉起的进程却可能还活着（孤儿进程）。
+        // 不清掉它，新进程会在世界目录的 session.lock 上撞车，直接报 Failed to start。
+        clearStaleProcessLock()
+
         val gen = generation.incrementAndGet()
         transition(ServerStatus.PREPARING, gen)
         runMuTasks().get()
@@ -388,10 +413,25 @@ class MCJEServer(
     }
 
     fun sendToView(packet: MuPacket2View){
+        if (packet is MuServerLogPacket) {
+            synchronized(logBacklogLock) {
+                logBacklog.addLast(packet)
+                while (logBacklog.size > LOG_BACKLOG_LIMIT) logBacklog.removeFirst()
+            }
+        }
         CoroutineScope(Dispatchers.IO).launch {
             msec.emit(packet)
         }
     }
+
+    /**
+     * 最近日志的副本，给刚连上来的前端补发用。
+     *
+     * 先补发、再订阅 [msec]：中间那一瞬间新写的一两行会漏，但顺序不会乱；
+     * 反过来的话旧日志会被排到新日志后面。
+     */
+    fun logBacklogSnapshot(): List<MuServerLogPacket> =
+        synchronized(logBacklogLock) { logBacklog.toList() }
 
     /**
      * 起进程，并把 stdout / stderr 交给收流协程。
@@ -417,6 +457,11 @@ class MCJEServer(
         // JVM 直接报 `Unable to access jarfile -Xms1024M`。`--nogui` 是服务端自己的参数，得排在 jar 后面。
         val command: List<String> = buildList {
             add(msi.env.getAbsoluteExecPath())
+            // 服务端默认按系统编码（中文 Windows 上是 GBK）输出，前端按 UTF-8 读就成了乱码。
+            // 让服务端自己按 UTF-8 输出，两边的问号就没了（JDK 17 会忽略 stdout/stderr 两项，无副作用）。
+            add("-Dfile.encoding=UTF-8")
+            add("-Dstdout.encoding=UTF-8")
+            add("-Dstderr.encoding=UTF-8")
             addAll(hJvmargs)
             add("-jar")
             add(instance.absolutePath)
@@ -457,6 +502,7 @@ class MCJEServer(
                         MuServerLogPacket(this@MCJEServer, MuServerLogPacket.LogLevel.INFO, line)
                     )
                     if (STARTED_RE.containsMatchIn(line)) {
+                        restartAttempts.set(0)
                         transition(ServerStatus.RUNNING, gen)
                     } else if (FAIL_RE.containsMatchIn(line)) {
                         transition(ServerStatus.ERROR, gen)
@@ -479,15 +525,43 @@ class MCJEServer(
         }
         val code = runCatching { p.exitValue() }.getOrDefault(-1)
         val current = mss
-        transition(
-            when {
-                current == ServerStatus.STOPPING -> ServerStatus.STOPPED
-                current == ServerStatus.RESTARTING -> ServerStatus.STOPPED
-                code == 0 -> ServerStatus.STOPPED
-                else -> ServerStatus.ERROR
-            },
-            gen,
-        )
+
+        // 自己 requesting stop / restart 引起的退出，不算异常，也不参与自动重开计数
+        if (current == ServerStatus.STOPPING) {
+            restartAttempts.set(0)
+            transition(ServerStatus.STOPPED, gen)
+            return
+        }
+        if (current == ServerStatus.RESTARTING) {
+            transition(ServerStatus.STOPPED, gen)
+            return
+        }
+
+        if (code == 0) {
+            restartAttempts.set(0)
+            transition(ServerStatus.STOPPED, gen)
+            return
+        }
+
+        val attempt = restartAttempts.incrementAndGet()
+        val limit = mssc.maxRestartAttempts.coerceAtLeast(0)
+        if (mssc.autoRestart && attempt <= limit) {
+            info(LOG_PREFIX, "${msi.msid} 异常退出（exit=$code），第 $attempt/$limit 次自动重开")
+            transition(ServerStatus.IN_ERROR, gen)
+            scope.launch {
+                delay(AUTO_RESTART_DELAY_MS)
+                if (gen != generation.get()) return@launch
+                if (mss != ServerStatus.IN_ERROR) return@launch
+                transition(ServerStatus.STOPPED, gen)
+                startMuServer()
+            }
+            return
+        }
+
+        if (attempt > limit) {
+            warn(LOG_PREFIX, "${msi.msid} 连续 $attempt 次异常退出，超过上限，停在 ERROR")
+        }
+        transition(ServerStatus.ERROR, gen)
     }
 
     /**
@@ -501,6 +575,48 @@ class MCJEServer(
         if (gen != generation.get()) return
         if (mss == next) return
         mss = next
+    }
+
+    /**
+     * 清理上一次遗留的服务端进程。
+     *
+     * 只认 `mksl.lck` 里记着、且命令行里带 `core.jar` 的进程，别的 pid 一律不碰，
+     * 免得 pid 被系统复用后误杀无关程序。
+     *
+     * @since VoidLand V0 | DEV.1
+     * @author Mu_Mu
+     */
+    private fun clearStaleProcessLock() {
+        val lck = msi.msl.resolve("mksl.lck")
+        if (!lck.exists()) return
+
+        val pid = runCatching {
+            Json.parseToJsonElement(lck.readText())
+                .let { it as kotlinx.serialization.json.JsonObject }["pid"]
+                ?.let { it as kotlinx.serialization.json.JsonPrimitive }
+                ?.content?.toLongOrNull()
+        }.getOrNull()
+        if (pid == null || pid <= 0L) {
+            runCatching { lck.delete() }
+            return
+        }
+
+        val handle = ProcessHandle.of(pid).orElse(null)
+        if (handle == null || !handle.isAlive) {
+            runCatching { lck.delete() }
+            return
+        }
+
+        val cmd = runCatching { handle.info().commandLine().orElse("") }.getOrDefault("")
+        if (!cmd.contains("core.jar")) {
+            warn(LOG_PREFIX, "残留 pid $pid 不像本服务器的进程，跳过清理")
+            return
+        }
+
+        info(LOG_PREFIX, "发现上次遗留的服务端进程 $pid，先清理再启动")
+        runCatching { handle.destroyForcibly() }
+        runCatching { handle.onExit().get(10, TimeUnit.SECONDS) }
+        runCatching { lck.delete() }
     }
 
     private fun generateMuServerLock(){
@@ -551,6 +667,10 @@ class MCJEServer(
         val hasGui: Boolean = false,
         val jvmFlag: String = "",
         var port: Int,
+        /** 异常退出后是否自动重开（Beta） */
+        var autoRestart: Boolean = true,
+        /** 自动重开的最长连续次数，到顶就停在 ERROR */
+        var maxRestartAttempts: Int = 3,
     ){
 
         init {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, ref} from "vue";
+import {computed, onMounted, onUnmounted, ref} from "vue";
 import {Button} from "@shadcn/button";
 import {Input} from "@shadcn/input";
 import {useI18n} from "vue-i18n";
@@ -10,6 +10,20 @@ import ServerCreator from "@view/muserver/ServerCreator.vue";
 const {t} = useI18n()
 
 refreshMuServerList();
+
+// 列表页没有推送，靠轮询跟上状态；切到后台就不刷，省得白跑。
+let pollTimer = -1;
+onMounted(() => {
+  pollTimer = window.setInterval(() => {
+    if (document.visibilityState === "visible") refreshMuServerList();
+  }, 5000);
+});
+onUnmounted(() => {
+  if (pollTimer !== -1) {
+    clearInterval(pollTimer);
+    pollTimer = -1;
+  }
+});
 
 const keyword = ref("")
 

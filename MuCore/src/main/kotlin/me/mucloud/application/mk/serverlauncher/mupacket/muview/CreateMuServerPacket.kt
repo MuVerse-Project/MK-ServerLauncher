@@ -29,6 +29,8 @@ class CreateMuServerPacket(
             addProperty("hasGui", ms.mssc.hasGui)
             addProperty("jvmFlags", ms.mssc.jvmFlag)
             addProperty("port", ms.mssc.port)
+            addProperty("autoRestart", ms.mssc.autoRestart)
+            addProperty("maxRestartAttempts", ms.mssc.maxRestartAttempts)
         })
     }
 

@@ -72,6 +72,10 @@ export interface MuServer {
     maxMemory?: number
     hasGui?: boolean
     jvmFlags?: string
+    /** 异常退出后是否自动重开 */
+    autoRestart?: boolean
+    /** 自动重开的最长连续次数 */
+    maxRestartAttempts?: number
 }
 
 /** availableType 返回的服务器类型条目 */
@@ -150,6 +154,11 @@ export const stopMuServer = (msid: string, enforce = false) =>
         `api/v1/server/${enforce ? "forcestop" : "stop"}/${encodeURIComponent(msid)}`
     ).finally(() => refreshMuServerList());
 
+/** 重启服务器：等旧进程退出再起新的，中间会经过 RESTARTING */
+export const restartMuServer = (msid: string) =>
+    MuHttpClient.get<MuMsgPacket>(`api/v1/server/restart/${encodeURIComponent(msid)}`)
+        .finally(() => refreshMuServerList());
+
 /** 删除服务器记录 */
 export const deleteMuServer = (msid: string) =>
     MuHttpClient.get<MuMsgPacket>(`api/v1/server/delete/${encodeURIComponent(msid)}`)
@@ -179,7 +188,10 @@ export const updateMuServer = (
     msid: string,
     data: {
         env: string
-        MSSC: { minMemory: number; maxMemory: number; hasGui: boolean; jvmFlags: string; port: number }
+        MSSC: {
+            minMemory: number; maxMemory: number; hasGui: boolean; jvmFlags: string; port: number
+            autoRestart?: boolean; maxRestartAttempts?: number
+        }
     },
 ): Promise<boolean> =>
     MuHttpClient.post<MuMsgPacket>("api/v1/server/update", UpdateMuServerPacket.create({

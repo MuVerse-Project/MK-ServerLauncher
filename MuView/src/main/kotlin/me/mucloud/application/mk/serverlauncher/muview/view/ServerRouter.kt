@@ -56,6 +56,10 @@ fun Application.initServerRoute() {
                 val msid: String by call.parameters
                 call.respond(MuServerService.startMuServer(msid))
             }
+            get("restart/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.restartMuServer(msid))
+            }
             get("stop/{msid}") {
                 val msid: String by call.parameters
                 call.respond(MuServerService.stopMuServer(msid, false))

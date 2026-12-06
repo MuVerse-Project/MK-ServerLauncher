@@ -21,7 +21,7 @@ import kotlin.random.Random
  * {
  *     msid: string
  *     env: string
- *     MSSC: { minMemory, maxMemory, hasGui, jvmFlags, port }
+ *     MSSC: { minMemory, maxMemory, hasGui, jvmFlags, port, autoRestart, maxRestartAttempts }
  * }
  * ```
  *
@@ -46,6 +46,8 @@ class UpdateMuServerPacket(
             addProperty("hasGui", mssc.hasGui)
             addProperty("jvmFlags", mssc.jvmFlag)
             addProperty("port", mssc.port)
+            addProperty("autoRestart", mssc.autoRestart)
+            addProperty("maxRestartAttempts", mssc.maxRestartAttempts)
         })
     }
 

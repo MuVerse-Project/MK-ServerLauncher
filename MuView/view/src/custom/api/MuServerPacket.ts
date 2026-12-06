@@ -47,6 +47,10 @@ export interface CreateMuServerPacket_MSSC {
     hasGui: boolean
     jvmFlags: string
     port: number
+    /** 异常退出后是否自动重开，默认 true */
+    autoRestart?: boolean
+    /** 自动重开的最长连续次数，默认 3 */
+    maxRestartAttempts?: number
 }
 
 export interface CreateMuServerPacket_MPDataDefinition {
@@ -79,6 +83,8 @@ export interface UpdateMuServerPacket_MPDataDefinition {
         hasGui: boolean
         jvmFlags: string
         port: number
+        autoRestart?: boolean
+        maxRestartAttempts?: number
     }
 }
 
@@ -96,6 +102,27 @@ export class UpdateMuServerPacket extends MuPacket<UpdateMuServerPacket_MPDataDe
 }
 
 MuPacketRegistry.register("muview.muserver:update", UpdateMuServerPacket)
+
+/** 向服务器控制台发一条原样指令；只在 RUNNING / STOPPING 时后端放行 */
+export interface SendMuServerCommandPacket_MPDataDefinition {
+    msid: string
+    cmd: string
+}
+
+export class SendMuServerCommandPacket extends MuPacket<SendMuServerCommandPacket_MPDataDefinition> {
+    /** MuView 发往 MuCore，方向与基类默认值相反。 */
+    static readonly DIRECTION = "2core" as const;
+
+    static create(data: SendMuServerCommandPacket_MPDataDefinition) {
+        return new SendMuServerCommandPacket({
+            MP_ID: "muview.muserver:command",
+            MP_DATA: data,
+            CID: MuPacketRegistry.generateCID(),
+        })
+    }
+}
+
+MuPacketRegistry.register("muview.muserver:command", SendMuServerCommandPacket)
 
 /**
  * # 后端推给 MuView 的服务器包

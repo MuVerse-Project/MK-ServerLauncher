@@ -48,6 +48,8 @@ const settings = ref({
   hasGui: false,
   jvmFlags: "",
   env: "",
+  autoRestart: true,
+  maxRestartAttempts: 3,
 })
 
 const syncSettings = () => {
@@ -60,6 +62,8 @@ const syncSettings = () => {
     hasGui: s.hasGui ?? false,
     jvmFlags: s.jvmFlags ?? "",
     env: s.env ?? "",
+    autoRestart: s.autoRestart ?? true,
+    maxRestartAttempts: s.maxRestartAttempts ?? 3,
   }
 }
 
@@ -83,6 +87,10 @@ const saveSettings = async () => {
     settingsError.value = t("muserver.detail.memoryOrder")
     return
   }
+  if (!Number.isInteger(f.maxRestartAttempts) || f.maxRestartAttempts < 0) {
+    settingsError.value = t("muserver.detail.restartAttemptsRange")
+    return
+  }
 
   saving.value = true
   try {
@@ -94,6 +102,8 @@ const saveSettings = async () => {
         hasGui: f.hasGui,
         jvmFlags: f.jvmFlags.trim(),
         port: f.port,
+        autoRestart: f.autoRestart,
+        maxRestartAttempts: f.maxRestartAttempts,
       },
     })
     if (ok) {
@@ -169,6 +179,15 @@ watch(server, syncSettings, {immediate: true})
       <label class="flex items-center gap-2">
         <input v-model="settings.hasGui" type="checkbox" :disabled="!canEdit"/>
         {{ t("muserver.detail.hasGui") }}
+      </label>
+      <label class="flex items-center gap-2">
+        <input v-model="settings.autoRestart" type="checkbox" :disabled="!canEdit"/>
+        {{ t("muserver.detail.autoRestart") }}
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-xs text-muted-foreground">{{ t("muserver.detail.maxRestartAttempts") }}</span>
+        <Input v-model.number="settings.maxRestartAttempts" type="number" min="0"
+               :disabled="!canEdit || !settings.autoRestart"/>
       </label>
     </div>
 

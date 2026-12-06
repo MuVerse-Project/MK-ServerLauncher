@@ -78,6 +78,10 @@ const ServerSchema = z.object({
       .positive(t("muserver.creator.validator.memory.positive")),
   jvmFlags: z.string(),
   hasGui: z.boolean(),
+  autoRestart: z.boolean(),
+  maxRestartAttempts: z.coerce.number({invalid_type_error: t("muserver.creator.validator.restartAttempts.range")})
+      .int(t("muserver.creator.validator.restartAttempts.range"))
+      .min(0, t("muserver.creator.validator.restartAttempts.range")),
 }).refine((v) => v.minMemory <= v.maxMemory, {
   message: t("muserver.creator.validator.memory.order"),
   path: ["maxMemory"],
@@ -99,6 +103,8 @@ const {handleSubmit, resetForm, values, setFieldValue} = useForm<ServerForm>({
     maxMemory: 2048,
     hasGui: false,
     jvmFlags: "",
+    autoRestart: true,
+    maxRestartAttempts: 3,
   },
 })
 
@@ -317,6 +323,8 @@ const onSubmit = handleSubmit(async (v) => {
         hasGui: v.hasGui,
         jvmFlags: v.jvmFlags.trim(),
         port: v.port,
+        autoRestart: v.autoRestart,
+        maxRestartAttempts: v.maxRestartAttempts,
       },
     })
     if (ok) {
@@ -516,6 +524,33 @@ const onSubmit = handleSubmit(async (v) => {
               />
               {{ t("muserver.creator.hasGui") }}
             </label>
+          </VeeField>
+
+          <VeeField v-slot="{field}" name="autoRestart">
+            <label class="flex items-center gap-2 text-sm">
+              <input
+                  type="checkbox"
+                  :checked="field.checked"
+                  :value="field.value"
+                  @input="field.onInput"
+                  @change="field.onChange"
+              />
+              {{ t("muserver.creator.autoRestart") }}
+            </label>
+          </VeeField>
+
+          <VeeField v-slot="{componentField}" name="maxRestartAttempts">
+            <Field>
+              <FieldLabel for="ms_restart_limit">
+                {{ t("muserver.creator.maxRestartAttempts") }}
+              </FieldLabel>
+              <Input
+                  id="ms_restart_limit"
+                  type="number"
+                  min="0"
+                  v-bind="componentField"
+              />
+            </Field>
           </VeeField>
         </FieldGroup>
 

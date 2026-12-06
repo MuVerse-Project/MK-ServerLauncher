@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import {computed, nextTick, onMounted, onUnmounted, ref} from "vue";
+import {computed, nextTick, onMounted, onUnmounted, ref, watch} from "vue";
 import {useRoute, useRouter} from "vue-router";
 import {useI18n} from "vue-i18n";
 import {Button} from "@shadcn/button";
+import {Input} from "@shadcn/input";
 import {MuWSConnection} from "@/api/MuCoreConnector.ts";
+import {SendMuServerCommandPacket} from "@/custom/api/MuServerPacket.ts";
 import {
   MuServerList,
   refreshMuServerList,
+  restartMuServer,
   ServerStatusCode,
   startMuServer,
   statusColor,
@@ -43,12 +46,36 @@ const pushLog = (lvl: string, msg: string) => {
   if (logs.value.length > 1000) {
     logs.value.splice(0, logs.value.length - 1000);
   }
+  if (follow.value) void scrollToBottom();
 };
 
 const scrollToBottom = async () => {
   if (!follow.value) return;
   await nextTick();
   if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight;
+};
+
+/**
+ * 离底部多少像素以内还算「在看最新」。
+ *
+ * 只看一眼就用 48px：留一点余量，手指松开的位置总不会刚好压线。
+ */
+const NEAR_BOTTOM_PX = 48;
+
+const isNearBottom = () => {
+  const el = logBox.value;
+  if (!el) return true;
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
+};
+
+/**
+ * 用户自己往上翻就暂停跟随，翻回底部自动接上。
+ *
+ * 以前 poll 每 500ms 无条件把 scrollTop 拉到 scrollHeight，
+ * 不管有没有新日志——想翻历史，刚滚上去就被拽回最新一条。
+ */
+const onLogScroll = () => {
+  follow.value = isNearBottom();
 };
 
 /**
@@ -80,7 +107,6 @@ const poll = () => {
   try {
     let raw: any;
     while ((raw = ws.getMsg())) handleMsg(raw);
-    scrollToBottom();
   } catch (e) {
     console.warn("[MuView] server ws error:", e);
   }
@@ -91,14 +117,38 @@ const isRunning = computed(() => {
   return c === ServerStatusCode.RUNNING || c === ServerStatusCode.STARTING;
 });
 const isStopped = computed(() => server.value?.status === ServerStatusCode.STOPPED);
+/** 只有真正 RUNNING 才允许发指令；STARTING 阶段控制台还没接住，后端也会拒 */
+const canCommand = computed(() => server.value?.status === ServerStatusCode.RUNNING);
 
 const onStart = () => startMuServer(msid);
 const onStop = () => stopMuServer(msid, false);
-const onForceStop = () => stopMuServer(msid, true);
+const onForceStop = () => stopMuServer(msid, true)
+const onRestart = () => restartMuServer(msid);
 const goBack = () => router.push("/server");
 
 
 const goSettings = () => router.push(`/server/${encodeURIComponent(msid)}/settings`);
+
+/** 手动勾回「跟随」时立刻补到底部，不用等下一行日志 */
+watch(follow, (on) => {
+  if (on) void scrollToBottom();
+});
+
+const cmd = ref("");
+
+/**
+ * 把输入框里的这一行原样送到服务器控制台。
+ *
+ * 用 sendOnly：`send()` 会顺手 getMsg() 吃掉一条待处理的包，发指令时那可能就是一行日志。
+ */
+const sendCmd = () => {
+  const text = cmd.value.trim();
+  if (!text || !ws || !canCommand.value) return;
+  if (ws.sendOnly(SendMuServerCommandPacket.create({msid, cmd: text}))) {
+    cmd.value = "";
+    follow.value = true;
+  }
+};
 
 onMounted(async () => {
   await refreshMuServerList();
@@ -117,7 +167,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-5 w-full">
+  <div class="flex w-full flex-col gap-4 h-[calc(100dvh-6rem)] min-h-[520px]">
     <div class="flex items-center gap-3 flex-wrap">
       <Button variant="ghost" size="sm" @click="goBack">{{ t("muserver.detail.back") }}</Button>
       <blockquote class="border-l-2 border-black dark:border-white pl-3 font-bold">
@@ -127,9 +177,10 @@ onUnmounted(() => {
         {{ statusKey(server.status) ? t(statusKey(server.status)) : "-" }}
       </span>
       <div class="ml-auto flex gap-2">
-        <Button size="sm" variant="outline" :disabled="!isStopped" @click="onStart">{{ t("muserver.rowMenu.start") }}</Button>
-        <Button size="sm" variant="outline" :disabled="!isRunning" @click="onStop">{{ t("muserver.rowMenu.stop") }}</Button>
-        <Button size="sm" variant="ghost" @click="onForceStop">{{ t("muserver.rowMenu.forceStop") }}</Button>
+        <Button size="sm" variant="default" :disabled="!isStopped" @click="onStart">{{ t("muserver.rowMenu.start") }}</Button>
+        <Button size="sm" variant="destructive" :disabled="!isRunning" @click="onStop">{{ t("muserver.rowMenu.stop") }}</Button>
+        <Button size="sm" variant="outline" :disabled="!isRunning" @click="onRestart">{{ t("muserver.rowMenu.restart") }}</Button>
+        <Button size="sm" variant="destructive" @click="onForceStop">{{ t("muserver.rowMenu.forceStop") }}</Button>
       </div>
     </div>
 
@@ -155,25 +206,73 @@ onUnmounted(() => {
 
     <div class="flex items-center gap-3 flex-wrap">
       <span class="font-bold">{{ t("muserver.detail.settings") }}</span>
-      <span v-if="!isStopped" class="text-xs text-amber-600">{{ t("muserver.detail.settingsHint") }}</span>
       <Button class="ml-auto" size="sm" variant="outline" @click="goSettings">
         {{ t("muserver.detail.openSettings") }}
       </Button>
     </div>
 
-    <div class="flex flex-col gap-2">
+    <div class="flex min-h-0 flex-1 flex-col gap-2">
       <div class="flex items-center gap-3">
         <span class="font-bold">{{ t("muserver.detail.logs") }}</span>
-        <label class="flex items-center gap-1 text-sm text-muted-foreground">
-          <input v-model="follow" type="checkbox"/> {{ t("muserver.detail.follow") }}
-        </label>
         <Button class="ml-auto" size="sm" variant="outline" @click="logs = []">{{ t("muserver.detail.clear") }}</Button>
       </div>
       <pre
           ref="logBox"
-          class="h-[420px] overflow-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap break-all"
+          class="log-box min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap break-all"
+          @scroll="onLogScroll"
       ><template v-if="logs.length === 0">{{ t("muserver.detail.emptyLog") }}</template><template v-for="(l, i) in logs" :key="i"><span class="text-muted-foreground">{{ l.time }}</span><span :class="{'text-red-600': l.lvl === 'ERROR', 'text-amber-600': l.lvl === 'WARN'}"> [{{ l.lvl }}] </span><span>{{ l.msg }}</span>
 </template></pre>
+      <div class="flex shrink-0 items-center gap-2">
+        <Input
+            v-model="cmd"
+            class="font-mono"
+            :disabled="!canCommand"
+            :placeholder="t('muserver.detail.commandPlaceholder')"
+            @keydown.enter.prevent="sendCmd"
+        />
+        <Button size="sm" :disabled="!canCommand || !cmd.trim()" @click="sendCmd">
+          {{ t("muserver.detail.send") }}
+        </Button>
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+/**
+ * 日志块滚动条：细、圆角、只在悬停时加深。
+ *
+ * 保留原生滚动（scrollTop / scrollHeight 与 scroll 事件照旧），只改外观；
+ * 不写标准 scrollbar-width——Chromium 一旦同时看到标准属性就会丢掉下面的
+ * ::-webkit-scrollbar 规则，圆角也就没了。
+ */
+.log-box::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.log-box::-webkit-scrollbar-track,
+.log-box::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.log-box::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, currentColor 20%, transparent);
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-clip: content-box;
+}
+
+.log-box::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, currentColor 38%, transparent);
+  background-clip: content-box;
+}
+
+/* 没有 ::-webkit-scrollbar 的浏览器（Firefox）退回标准属性 */
+@supports not selector(::-webkit-scrollbar) {
+  .log-box {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, currentColor 30%, transparent) transparent;
+  }
+}
+</style>

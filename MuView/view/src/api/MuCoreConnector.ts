@@ -249,6 +249,24 @@ class MuWSConnectionBase{
             this.base.close()
         }
     }
+
+    /**
+     * 只发不取。
+     *
+     * [send] 里那句 `return this.getMsg()` 会顺手吃掉队列里一条待处理的包——
+     * 命令输入这种「发完还要继续收日志」的场景不能用它，否则每发一条指令就丢一行日志。
+     */
+    public sendOnly(msg: any): boolean {
+        if (!this.isConnected()) {
+            console.warn("Error occurred while send MSG to MuCore, probably MuCore OFFLINE")
+            return false
+        }
+        const raw = this.usingMuPacket && typeof msg?.toJSON === "function"
+            ? JSON.stringify(msg.toJSON())
+            : String(msg)
+        this.base.send(raw)
+        return true
+    }
 }
 
 /**

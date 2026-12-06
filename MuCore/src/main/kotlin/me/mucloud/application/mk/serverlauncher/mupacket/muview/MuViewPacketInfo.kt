@@ -33,8 +33,23 @@ val updateMuServerPacketInfo: MuPacketInfo<UpdateMuServerPacket> = object : MuPa
             hasGui = msscJson.get("hasGui")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
             jvmFlag = msscJson.get("jvmFlags")?.takeIf { !it.isJsonNull }?.asString ?: "",
             port = msscJson["port"].asInt,
+            autoRestart = msscJson.get("autoRestart")?.takeIf { !it.isJsonNull }?.asBoolean ?: true,
+            maxRestartAttempts = msscJson.get("maxRestartAttempts")?.takeIf { !it.isJsonNull }?.asInt ?: 3,
         )
         return UpdateMuServerPacket(msid, mssc, envResult.value!!, cid)
+    }
+}
+
+val sendMuServerCommandPacketInfo: MuPacketInfo<SendMuServerCommandPacket> = object : MuPacketInfo<SendMuServerCommandPacket>, MuPacket2Core {
+    /** `muview.muserver:command` —— 前端往服务器控制台送一条指令。 */
+    override val pid: String = "muview.muserver:command"
+
+    override fun fromData(
+        data: JsonObject,
+        cid: Long
+    ): SendMuServerCommandPacket {
+        require(all(data.has("msid"), data.has("cmd"))) { "Invalid command packet >> msid / cmd is missing" }
+        return SendMuServerCommandPacket(data["msid"].asString, data["cmd"].asString, cid)
     }
 }
 
@@ -63,6 +78,8 @@ val createMuServerPacketInfo: MuPacketInfo<CreateMuServerPacket> = object: MuPac
             hasGui = msscJson.get("hasGui")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
             jvmFlag = msscJson.get("jvmFlags")?.takeIf { !it.isJsonNull }?.asString ?: "",
             port = msscJson["port"].asInt,
+            autoRestart = msscJson.get("autoRestart")?.takeIf { !it.isJsonNull }?.asBoolean ?: true,
+            maxRestartAttempts = msscJson.get("maxRestartAttempts")?.takeIf { !it.isJsonNull }?.asInt ?: 3,
         )
         val msi = MCJEServer.Info(
             msid = msiJson.get("msid")?.takeIf { !it.isJsonNull && it.asString.isNotBlank() }?.asString

@@ -89,6 +89,7 @@ object MuServerService {
      * 修改服务器设置：只在 STOPPED 时允许，端口冲突要排除自己。
      *
      * @since VoidLand V0 | DEV.2
+     * @author Mu_Mu
      */
     fun updateMuServer(
         msid: String,
@@ -152,6 +153,29 @@ object MuServerService {
         }
     }
 
+    /**
+     * 向服务器控制台送一条指令（原样写进 stdin）。
+     *
+     * 只在 RUNNING / STOPPING 时放行：STARTING 阶段控制台还没接住指令，
+     * 送进去只会丢；STOPPED 更没有 stdin。
+     *
+     * @author Mu_Mu
+     */
+    fun sendCommand(msid: String, cmd: String, cid: Long = Random.nextCallId()): MuPacket{
+        if (cmd.isBlank()) return MuMsgWarnPacket("Command is empty", cid)
+
+        val callback = ServerPool.getMuServer(msid)
+        if (!callback.isOk) return MuMsgErrPacket("Server not found: $msid", cid)
+
+        val target = callback.value!!
+        if (target.mss != ServerStatus.RUNNING && target.mss != ServerStatus.STOPPING) {
+            return MuMsgWarnPacket("Start the server before sending commands", cid)
+        }
+
+        target.sendCommand(cmd.trim())
+        return MuMsgOKPacket("Command Sent", cid)
+    }
+
     // TODO: Unstable in ServerPool & MCJEServer
     suspend fun startMuServer(msid: String, cid: Long = Random.nextCallId()): MuPacket{
         val callback = ServerPool.getMuServer(msid)
@@ -160,6 +184,21 @@ object MuServerService {
             MuMsgOKPacket("MuServer Start Requested", cid)
         }else{
             MuMsgErrPacket("MuServer Start Failed: ${callback.msg}", cid)
+        }
+    }
+
+    /**
+     * 重启：转给 [MCJEServer.restartMuServer]，由它先把旧进程真停掉再起新的。
+     *
+     * @author Mu_Mu
+     */
+    fun restartMuServer(msid: String, cid: Long = Random.nextCallId()): MuPacket{
+        val callback = ServerPool.getMuServer(msid)
+        return if(callback.isOk){
+            callback.value!!.restartMuServer()
+            MuMsgOKPacket("MuServer Restarting", cid)
+        }else{
+            MuMsgErrPacket("MuServer Restart Failed: ${callback.msg}", cid)
         }
     }
 

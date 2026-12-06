@@ -43,6 +43,8 @@ object MCJEServerAdapter : JsonSerializer<MCJEServer>, JsonDeserializer<MCJEServ
             addProperty("maxMemory", s.mssc.maxMemory)
             addProperty("hasGui", s.mssc.hasGui)
             addProperty("jvmFlags", s.mssc.jvmFlag)
+            addProperty("autoRestart", s.mssc.autoRestart)
+            addProperty("maxRestartAttempts", s.mssc.maxRestartAttempts)
         }
 
     override fun deserialize(json: JsonElement, t: Type, c: JsonDeserializationContext): MCJEServer {
@@ -72,6 +74,8 @@ object MCJEServerAdapter : JsonSerializer<MCJEServer>, JsonDeserializer<MCJEServ
             hasGui = raw.get("hasGui")?.asBoolean ?: false,
             jvmFlag = raw.get("jvmFlags")?.asString ?: "",
             port = raw.get("port")?.asInt ?: 25565,
+            autoRestart = raw.get("autoRestart")?.asBoolean ?: true,
+            maxRestartAttempts = raw.get("maxRestartAttempts")?.asInt ?: 3,
         )
 
         return MCJEServer(msi, mssc).also { it.resetToStopped() }

@@ -11,7 +11,7 @@ import {
 } from "@shadcn/dialog";
 import {useRouter} from "vue-router";
 import {useI18n} from "vue-i18n";
-import {deleteMuServer, startMuServer, stopMuServer} from "@view/muserver/server.ts";
+import {deleteMuServer, restartMuServer, startMuServer, stopMuServer} from "@view/muserver/server.ts";
 
 const props = defineProps<{
   msid: string
@@ -35,6 +35,11 @@ const onForceStop = () => {
   stopMuServer(props.msid, true)
 }
 
+const onRestart = () => {
+  if (!props.running) return
+  restartMuServer(props.msid)
+}
+
 const router = useRouter()
 const onDetail = () => router.push(`/server/${encodeURIComponent(props.msid)}`)
 </script>
@@ -47,6 +52,9 @@ const onDetail = () => router.push(`/server/${encodeURIComponent(props.msid)}`)
     </Button>
     <Button variant="outline" size="sm" :disabled="!props.running" @click="onStop">
       {{ t("muserver.rowMenu.stop") }}
+    </Button>
+    <Button variant="outline" size="sm" :disabled="!props.running" @click="onRestart">
+      {{ t("muserver.rowMenu.restart") }}
     </Button>
     <Button variant="ghost" size="sm" @click="onForceStop">{{ t("muserver.rowMenu.forceStop") }}</Button>
 
