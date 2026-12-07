@@ -345,7 +345,7 @@ const onSubmit = handleSubmit(async (v) => {
 
 <template>
   <Dialog v-model:open="isOpen">
-    <Button class="bg-green-600 hover:bg-green-700" size="sm" :disabled="opening" @click="openDialog">
+    <Button class="bg-success text-success-foreground hover:bg-success/90" size="sm" :disabled="opening" @click="openDialog">
       <Plus/>
       {{ t("muserver.creator.button") }}
     </Button>

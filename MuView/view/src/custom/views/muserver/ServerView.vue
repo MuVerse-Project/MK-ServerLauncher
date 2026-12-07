@@ -2,8 +2,10 @@
 import {computed, onMounted, onUnmounted, ref} from "vue";
 import {Button} from "@shadcn/button";
 import {Input} from "@shadcn/input";
+import {Badge} from "@shadcn/badge";
+import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "@shadcn/table";
 import {useI18n} from "vue-i18n";
-import {refreshMuServerList, MuServerList, statusKey, statusColor, ServerStatusCode} from "@view/muserver/server.ts";
+import {refreshMuServerList, MuServerList, statusKey, statusVariant, ServerStatusCode} from "@view/muserver/server.ts";
 import ServerTableRowMenu from "@view/muserver/ServerTableRowMenu.vue";
 import ServerCreator from "@view/muserver/ServerCreator.vue";
 
@@ -70,50 +72,46 @@ const typeLabel = (id: string) => id ? id.charAt(0).toUpperCase() + id.slice(1) 
     </div>
 
     <div class="w-full rounded-md border overflow-x-auto">
-      <table class="w-full text-sm">
-        <thead>
-        <tr class="border-b bg-muted/40">
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.name") }}</th>
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.version") }}</th>
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.type") }}</th>
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.port") }}</th>
-          <th class="text-left px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.status") }}</th>
-          <th class="text-right px-3 py-2 font-medium whitespace-nowrap">{{ t("muserver.table.actions") }}</th>
-        </tr>
-        </thead>
-        <tbody>
-        <tr v-if="filtered.length === 0">
-          <td colspan="6" class="px-3 py-8 text-center text-muted-foreground">
-            {{ t("muserver.empty") }}
-          </td>
-        </tr>
-        <tr
-            v-for="s in filtered"
-            :key="s.msid"
-            class="border-b last:border-b-0 hover:bg-muted/30"
-        >
-          <td class="px-3 py-2">
-            <div class="font-medium">{{ s.name }}</div>
-            <div v-if="s.desc" class="text-xs text-muted-foreground">{{ s.desc }}</div>
-          </td>
-          <td class="px-3 py-2 whitespace-nowrap">{{ s.version }}</td>
-          <td class="px-3 py-2 whitespace-nowrap">{{ typeLabel(s.type) }}</td>
-          <td class="px-3 py-2 whitespace-nowrap">{{ s.port }}</td>
-          <td class="px-3 py-2 whitespace-nowrap">
-            <span :class="['font-medium', statusColor(s.status)]">
-              {{ statusKey(s.status) ? t(statusKey(s.status)) : "-" }}
-            </span>
-          </td>
-          <td class="px-3 py-2 text-right">
-            <ServerTableRowMenu
-                :msid="s.msid"
-                :running="isRunning(s.status)"
-                :stopped="isStopped(s.status)"
-            />
-          </td>
-        </tr>
-        </tbody>
-      </table>
+      <Table>
+        <TableHeader>
+          <TableRow class="bg-muted/40 hover:bg-muted/40">
+            <TableHead class="whitespace-nowrap">{{ t("muserver.table.name") }}</TableHead>
+            <TableHead class="whitespace-nowrap">{{ t("muserver.table.version") }}</TableHead>
+            <TableHead class="whitespace-nowrap">{{ t("muserver.table.type") }}</TableHead>
+            <TableHead class="whitespace-nowrap">{{ t("muserver.table.port") }}</TableHead>
+            <TableHead class="whitespace-nowrap">{{ t("muserver.table.status") }}</TableHead>
+            <TableHead class="text-right whitespace-nowrap">{{ t("muserver.table.actions") }}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow v-if="filtered.length === 0">
+            <TableCell :colspan="6" class="py-8 text-center text-muted-foreground">
+              {{ t("muserver.empty") }}
+            </TableCell>
+          </TableRow>
+          <TableRow v-for="s in filtered" :key="s.msid">
+            <TableCell>
+              <div class="font-medium">{{ s.name }}</div>
+              <div v-if="s.desc" class="text-xs text-muted-foreground">{{ s.desc }}</div>
+            </TableCell>
+            <TableCell class="whitespace-nowrap">{{ s.version }}</TableCell>
+            <TableCell class="whitespace-nowrap">{{ typeLabel(s.type) }}</TableCell>
+            <TableCell class="whitespace-nowrap">{{ s.port }}</TableCell>
+            <TableCell class="whitespace-nowrap">
+              <Badge :variant="statusVariant(s.status)">
+                {{ statusKey(s.status) ? t(statusKey(s.status)) : "-" }}
+              </Badge>
+            </TableCell>
+            <TableCell class="text-right">
+              <ServerTableRowMenu
+                  :msid="s.msid"
+                  :running="isRunning(s.status)"
+                  :stopped="isStopped(s.status)"
+              />
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
     </div>
   </div>
 </template>

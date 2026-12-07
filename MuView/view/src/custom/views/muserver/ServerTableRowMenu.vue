@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import {Button} from "@shadcn/button";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger
+} from "@shadcn/alert-dialog";
+import {
   Dialog,
   DialogClose,
   DialogContent,
@@ -56,11 +67,30 @@ const onDetail = () => router.push(`/server/${encodeURIComponent(props.msid)}`)
     <Button variant="outline" size="sm" :disabled="!props.running" @click="onRestart">
       {{ t("muserver.rowMenu.restart") }}
     </Button>
-    <Button variant="ghost" size="sm" @click="onForceStop">{{ t("muserver.rowMenu.forceStop") }}</Button>
+    <AlertDialog>
+      <AlertDialogTrigger as-child>
+        <Button variant="outline" size="sm" :disabled="!props.running">
+          {{ t("muserver.rowMenu.forceStop") }}
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{{ t("muserver.rowMenu.forceStopTitle") }}</AlertDialogTitle>
+          <AlertDialogDescription>{{ t("muserver.rowMenu.forceStopDesc") }}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{{ t("muserver.rowMenu.cancel") }}</AlertDialogCancel>
+          <AlertDialogAction class="bg-destructive text-white hover:bg-destructive/90"
+                             @click="onForceStop">
+            {{ t("muserver.rowMenu.forceStopConfirm") }}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
 
     <Dialog>
       <DialogTrigger as-child>
-        <Button variant="ghost" size="sm" class="text-red-600" :disabled="!props.stopped">
+        <Button variant="ghost" size="sm" class="text-destructive" :disabled="!props.stopped">
           {{ t("muserver.rowMenu.delete") }}
         </Button>
       </DialogTrigger>

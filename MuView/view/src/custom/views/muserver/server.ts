@@ -52,6 +52,24 @@ export const statusKey = (code?: number): string =>
 export const statusColor = (code?: number): string =>
     code === undefined ? "text-muted-foreground" : (STATUS_COLOR[code] ?? "text-muted-foreground");
 
+/** 状态码 -> Badge variant：运行绿、停止灰、过渡蓝、出错红 */
+export type MuStatusVariant = "success" | "secondary" | "info" | "destructive";
+
+const STATUS_VARIANT: Record<number, MuStatusVariant> = {
+    0: "info",
+    1: "secondary",
+    2: "info",
+    3: "success",
+    4: "info",
+    5: "info",
+    6: "destructive",
+    7: "destructive",
+    8: "info",
+};
+
+export const statusVariant = (code?: number): MuStatusVariant =>
+    code === undefined ? "secondary" : (STATUS_VARIANT[code] ?? "secondary");
+
 /**
  * mucore.muserver:list 的一项。
  *

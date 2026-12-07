@@ -217,12 +217,14 @@ onUnmounted(() => {
         <span class="font-bold">{{ t("muserver.detail.logs") }}</span>
         <Button class="ml-auto" size="sm" variant="outline" @click="logs = []">{{ t("muserver.detail.clear") }}</Button>
       </div>
-      <pre
-          ref="logBox"
-          class="log-box min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap break-all"
-          @scroll="onLogScroll"
-      ><template v-if="logs.length === 0">{{ t("muserver.detail.emptyLog") }}</template><template v-for="(l, i) in logs" :key="i"><span class="text-muted-foreground">{{ l.time }}</span><span :class="{'text-red-600': l.lvl === 'ERROR', 'text-amber-600': l.lvl === 'WARN'}"> [{{ l.lvl }}] </span><span>{{ l.msg }}</span>
+      <Card class="min-h-0 flex-1 gap-0 py-0 overflow-hidden">
+        <pre
+            ref="logBox"
+            class="log-box m-0 h-full min-h-0 overflow-auto bg-muted/30 p-3 text-xs whitespace-pre-wrap break-all"
+            @scroll="onLogScroll"
+        ><template v-if="logs.length === 0">{{ t("muserver.detail.emptyLog") }}</template><template v-for="(l, i) in logs" :key="i"><span class="text-muted-foreground">{{ l.time }}</span><span :class="{'text-destructive': l.lvl === 'ERROR', 'text-warning': l.lvl === 'WARN'}"> [{{ l.lvl }}] </span><span>{{ l.msg }}</span>
 </template></pre>
+      </Card>
       <div class="flex shrink-0 items-center gap-2">
         <Input
             v-model="cmd"
