@@ -4,6 +4,7 @@ import {useRoute, useRouter} from "vue-router";
 import {useI18n} from "vue-i18n";
 import {Button} from "@shadcn/button";
 import {Input} from "@shadcn/input";
+import {Card} from "@shadcn/card";
 import {MuWSConnection} from "@/api/MuCoreConnector.ts";
 import {SendMuServerCommandPacket} from "@/custom/api/MuServerPacket.ts";
 import {
@@ -185,22 +186,22 @@ onUnmounted(() => {
     </div>
 
     <div v-if="server" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-      <div class="rounded-md border p-3">
+      <Card class="gap-1 py-3 px-3">
         <div class="text-xs text-muted-foreground">{{ t("muserver.detail.version") }}</div>
         <div class="font-medium">{{ server.version }}</div>
-      </div>
-      <div class="rounded-md border p-3">
+      </Card>
+      <Card class="gap-1 py-3 px-3">
         <div class="text-xs text-muted-foreground">{{ t("muserver.detail.port") }}</div>
         <div class="font-medium">{{ server.port }}</div>
-      </div>
-      <div class="rounded-md border p-3">
+      </Card>
+      <Card class="gap-1 py-3 px-3">
         <div class="text-xs text-muted-foreground">{{ t("muserver.detail.type") }}</div>
         <div class="font-medium">{{ server.type }}</div>
-      </div>
-      <div class="rounded-md border p-3">
+      </Card>
+      <Card class="gap-1 py-3 px-3">
         <div class="text-xs text-muted-foreground">{{ t("muserver.detail.env") }}</div>
         <div class="font-medium">{{ server.env || "-" }}</div>
-      </div>
+      </Card>
     </div>
 
 

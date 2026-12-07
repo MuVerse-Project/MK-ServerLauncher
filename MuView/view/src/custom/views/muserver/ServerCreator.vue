@@ -17,6 +17,7 @@ import {
   SelectValue
 } from "@shadcn/select";
 import {Progress} from "@shadcn/progress";
+import {Checkbox} from "@shadcn/checkbox";
 import {
   Stepper,
   StepperIndicator,
@@ -517,10 +518,9 @@ const onSubmit = handleSubmit(async (v) => {
 
           <VeeField v-slot="{field}" name="hasGui">
             <label class="flex items-center gap-2 text-sm">
-              <input
-                  type="checkbox"
-                  :checked="field.checked"
-                  @change="field.onChange"
+              <Checkbox
+                  :model-value="field.checked"
+                  @update:model-value="field.onChange"
               />
               {{ t("muserver.creator.hasGui") }}
             </label>
@@ -528,12 +528,9 @@ const onSubmit = handleSubmit(async (v) => {
 
           <VeeField v-slot="{field}" name="autoRestart">
             <label class="flex items-center gap-2 text-sm">
-              <input
-                  type="checkbox"
-                  :checked="field.checked"
-                  :value="field.value"
-                  @input="field.onInput"
-                  @change="field.onChange"
+              <Checkbox
+                  :model-value="field.checked"
+                  @update:model-value="field.onChange"
               />
               {{ t("muserver.creator.autoRestart") }}
             </label>

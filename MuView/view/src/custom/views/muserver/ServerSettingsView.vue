@@ -4,6 +4,7 @@ import {useRoute, useRouter} from "vue-router";
 import {useI18n} from "vue-i18n";
 import {Button} from "@shadcn/button";
 import {Input} from "@shadcn/input";
+import {Checkbox} from "@shadcn/checkbox";
 import {
   Select,
   SelectContent,
@@ -177,11 +178,11 @@ watch(server, syncSettings, {immediate: true})
         <Input v-model="settings.jvmFlags" type="text" :disabled="!canEdit"/>
       </label>
       <label class="flex items-center gap-2">
-        <input v-model="settings.hasGui" type="checkbox" :disabled="!canEdit"/>
+        <Checkbox v-model="settings.hasGui" :disabled="!canEdit"/>
         {{ t("muserver.detail.hasGui") }}
       </label>
       <label class="flex items-center gap-2">
-        <input v-model="settings.autoRestart" type="checkbox" :disabled="!canEdit"/>
+        <Checkbox v-model="settings.autoRestart" :disabled="!canEdit"/>
         {{ t("muserver.detail.autoRestart") }}
       </label>
       <label class="flex flex-col gap-1">
