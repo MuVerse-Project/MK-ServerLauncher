@@ -154,39 +154,88 @@ class MCJEServer(
      * EULA 与 server.properties，但会一直卡在启动流程里（runProcess 阻塞），而且把状态搅乱。
      * 现在改成**只铺文件，不启动**；EULA 直接写死，配置由 [Configuration.tryLoad] 兜底生成。
      *
+     * @param onProgress 细粒度进度：`(percent, stage)`，下载时会高频回调
+     * @param onStep 里程碑步骤：`(percent, stage, message)`，只在跨阶段时回调一次，用来记流水
+     * @param isCancelled 每段检查一次；返回 true 就抛 [ServerPool.MuCreateCancelled] 中断部署
      * @since VoidLand V0 | DEV.1
      */
-    fun deploy(onProgress: (Int, String) -> Unit = { _, _ -> }) {
+    fun deploy(
+        onProgress: (Int, String) -> Unit = { _, _ -> },
+        onStep: (Int, String, String) -> Unit = { _, _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ) {
         info(LOG_PREFIX, "MuServer ${msi.msid} start deploying...")
 
-        onProgress(10, "preparing")
+        if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)
+        onStep(5, "preparing", "准备服务器目录：${msi.msl.name}")
 
         // 目录要先建出来：core.jar 与 eula.txt 都落在这里
         msi.msl.mkdirs()
+        onProgress(8, "preparing")
 
-        // 这一步是真正的大头：从上游下载核心（几十兆），进度不细分字节，
-        // 只用阶段告诉前端「还在这儿」，免得以为卡死了。
-        onProgress(20, "downloading")
+        if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)
+        onStep(12, "resolving", "解析 ${msi.type.name} ${msi.version} 的核心下载地址")
+        onProgress(15, "resolving")
+
+        // 这一步是真正的大头：从上游下载核心（几十兆）。
+        // percent 由字节进度算出，message 交给前端自己拼；这里只保证阶段切换时记一条流水。
+        onStep(18, "downloading", "开始下载核心（${msi.type.name} ${msi.version}）")
+        var lastLogged = -1
+        var lastTick = 0L
         val rawCore = msi.type.getCoreFile(msi.version) { downloaded, total ->
-            // 下载占 20 - 70 这 50 个点；总字节拿不到时就让进度停在起点，别乱跳
+            // 下载是唯一可能跑很久的一段，每块数据都查一次取消
+            if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)
+
+            // 下载占 18 - 68 这 50 个点；总字节拿不到时进度停在起点，别乱跳
             if (total > 0) {
                 val ratio = (downloaded.toDouble() / total).coerceIn(0.0, 1.0)
-                onProgress((20 + ratio * 50).toInt(), "downloading")
+                onProgress((18 + ratio * 50).toInt(), "downloading")
+            }
+
+            // 流水每 5% 记一条：比 10% 细，又不至于几十上百条把列表刷满
+            if (total > 0) {
+                val pct = ((downloaded * 100) / total).toInt() / 5 * 5
+                if (pct > lastLogged) {
+                    lastLogged = pct
+                    onStep(
+                        18 + (pct * 50 / 100),
+                        "downloading",
+                        "已下载 $pct%（${downloaded / 1048576} / ${total / 1048576} MB）",
+                    )
+                }
+            } else {
+                // 总字节未知（chunked）：退化成按已下载量报，10 秒一条，别刷屏
+                val now = System.currentTimeMillis()
+                if (now - lastTick >= 10_000) {
+                    lastTick = now
+                    onStep(18, "downloading", "已下载 ${downloaded / 1048576} MB")
+                }
             }
         }
 
-        onProgress(70, "installing")
-        rawCore.copyTo(instance, overwrite = true)
+        if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)
+        onStep(70, "verifying", "校验下载结果：${rawCore.name}（${rawCore.length() / 1048576} MB）")
+        onProgress(72, "verifying")
 
+        if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)
+        onStep(78, "writing", "写入 core.jar")
+        rawCore.copyTo(instance, overwrite = true)
+        onProgress(82, "writing")
+
+        if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)
+        onStep(86, "eula", "写入 eula.txt（已同意 Minecraft EULA）")
         msi.msl.resolve("eula.txt").writeText(
             """
             #By changing the setting below to TRUE you are indicating your agreement to our EULA.
             eula=true
             """.trimIndent() + System.lineSeparator()
         )
+        onProgress(88, "eula")
 
+        if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)
+        onStep(92, "config", "载入服务器配置（缺失的项生成默认值）")
         msc.tryLoad()
-        onProgress(90, "saving")
+        onProgress(94, "config")
     }
 
     /**
@@ -332,6 +381,67 @@ class MCJEServer(
 
             else -> return
         }
+    }
+
+    /**
+     * 关闭程序时用：停下这台服务器，并**等它真的退出**。
+     *
+     * 和 [stopMuServer] 的区别是这里同步等：启动器关掉之后再留一堆孤儿 MC 进程没有意义，
+     * 但直接 destroyForcibly 又可能撕坏正在写的存档。所以顺序是——
+     *   1. 发 `stop` 让服务端自己保存并退出
+     *   2. 等最多 [graceMs] 毫秒
+     *   3. 还没退就强制干掉
+     *
+     * 拿不到进程句柄（比如这次启动是接管来的）就只动 pid，不碰别的。
+     *
+     * @param graceMs 给服务端自己收尾的时间
+     * @return 最终是否已经不在运行
+     * @since VoidLand V0 | DEV.2
+     * @author Mu_Mu
+     */
+    fun shutdownBlocking(graceMs: Long = 20_000): Boolean {
+        if (mss == ServerStatus.STOPPED) return true
+
+        val pid = mspl?.pid
+        val proc: Process? = if (::msp.isInitialized) msp else null
+
+        // 接管来的服务器没有我们的 Process 对象，只能按 pid 处理
+        if (proc == null) {
+            val handle = pid?.let { ProcessHandle.of(it).orElse(null) }
+            if (handle == null || !handle.isAlive) {
+                runCatching { msi.msl.resolve("mksl.lck").delete() }
+                mss = ServerStatus.STOPPED
+                return true
+            }
+            warn(LOG_PREFIX, "${msi.msid} 无法通过 stdin 停机（接管进程），直接结束 pid=$pid")
+            runCatching { handle.destroy() }
+            val exited = runCatching { handle.onExit().get(5, TimeUnit.SECONDS) }.isSuccess
+            if (!exited) runCatching { handle.destroyForcibly() }
+            runCatching { msi.msl.resolve("mksl.lck").delete() }
+            mss = ServerStatus.STOPPED
+            return true
+        }
+
+        // 自己起的进程：先礼后兵
+        val writer = stdinWriter
+        if (writer != null && mss == ServerStatus.RUNNING) {
+            runCatching {
+                writer.println("stop")
+                writer.flush()
+            }.onFailure {
+                warn(LOG_PREFIX, "${msi.msid} 关闭时发 stop 失败：${it.message}")
+            }
+        }
+
+        val exited = runCatching { proc.onExit().get(graceMs, TimeUnit.MILLISECONDS) }.isSuccess
+        if (!exited) {
+            warn(LOG_PREFIX, "${msi.msid} 在 ${graceMs}ms 内没退出，强制结束")
+            runCatching { proc.destroyForcibly() }
+            runCatching { proc.onExit().get(10, TimeUnit.SECONDS) }
+        }
+        runCatching { msi.msl.resolve("mksl.lck").delete() }
+        mss = ServerStatus.STOPPED
+        return true
     }
 
     /**
@@ -586,6 +696,66 @@ class MCJEServer(
      * @since VoidLand V0 | DEV.1
      * @author Mu_Mu
      */
+    /**
+     * 启动扫描：这台服务器上一次拉起的进程是不是还活着。
+     *
+     * 应用重启后内存状态丢了，但服务端进程可能还跑着。以前的做法是启动时直接杀掉，
+     * 等于重启启动器就把所有服务器关了；现在改成先认出来、接管过来，状态标成 RUNNING。
+     *
+     * 判定很保守：`mksl.lck` 里的 pid 还活着，**并且**命令行里带这台服务器的 core.jar 路径，
+     * 两个条件都满足才算同一个人，避免 pid 被系统复用后误认。
+     *
+     * 接管之后的限制：进程的 stdout 管道早就不在我们手里了，拿不到实时日志，
+     * 所以只是「状态对了」，日志要靠 `mksl-<msid>.log` 里已经写下的那些。
+     *
+     * @return 接管成功返回 true
+     * @since VoidLand V0 | DEV.2
+     * @author Mu_Mu
+     */
+    fun adoptRunningProcess(): Boolean {
+        val lck = msi.msl.resolve("mksl.lck")
+        if (!lck.exists()) return false
+
+        val pid = runCatching {
+            Json.parseToJsonElement(lck.readText())
+                .let { it as kotlinx.serialization.json.JsonObject }["pid"]
+                ?.let { it as kotlinx.serialization.json.JsonPrimitive }
+                ?.content?.toLongOrNull()
+        }.getOrNull()
+        if (pid == null || pid <= 0L) {
+            runCatching { lck.delete() }
+            return false
+        }
+
+        val handle = ProcessHandle.of(pid).orElse(null)
+        if (handle == null || !handle.isAlive) {
+            runCatching { lck.delete() }
+            return false
+        }
+
+        // 命令里必须带这台服务器的 core.jar；只认 "core.jar" 认不出是哪台
+        val selfJar = instance.absolutePath
+        val cmd = runCatching { handle.info().commandLine().orElse("") }.getOrDefault("")
+        val matches = cmd.contains(selfJar) ||
+                (cmd.contains("core.jar") && cmd.contains(msi.msl.name.toString()))
+        if (!matches) {
+            warn(LOG_PREFIX, "残留 pid $pid 不属于 ${msi.msid}，跳过接管")
+            return false
+        }
+
+        // 接管：标成 RUNNING，但不碰 stdin / stdout——那条管道随上一个进程一起没了
+        generation.incrementAndGet()
+        restartAttempts.set(0)
+        mss = ServerStatus.RUNNING
+        mspl = MuServerProcessLck(pid, runCatching {
+            handle.info().startInstant().orElse(null)?.toString() ?: ""
+        }.getOrDefault(""))
+        info(LOG_PREFIX, "已接管正在运行的服务端进程 pid=$pid（${msi.msid}），日志从历史文件读取")
+        sendToView(MuServerLogPacket(this, MuServerLogPacket.LogLevel.WARN,
+            "[MuView] 检测到该服务端进程在本程序重启前就已运行，已接管状态；实时日志不可用，可查看历史日志文件。"))
+        return true
+    }
+
     private fun clearStaleProcessLock() {
         val lck = msi.msl.resolve("mksl.lck")
         if (!lck.exists()) return

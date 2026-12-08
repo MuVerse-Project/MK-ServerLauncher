@@ -49,11 +49,18 @@ object StandardMCJEServerTypes {
         }
 
         override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File {
-            val targetURL: String? = tmpMeta[vercode]
-            check(!targetURL.isNullOrBlank()) {
+            val metaURL: String? = tmpMeta[vercode]
+            check(!metaURL.isNullOrBlank()) {
                 err("StandardMCJEServerTypeURLFetcher", "Core file \"$vercode\" does not exist.")
             }
-            return downloadToTemp(targetURL, "mcjeserver-vanilla", onProgress)
+            // manifest 里那个 url 给的是**版本元数据**（arguments / libraries / downloads ...），不是 jar。
+            // 以前直接把元数据当核心下载，落下来的是一段 JSON，启动时报 Invalid or corrupt jarfile（2026-12-08 踩过）。
+            // 真正的服务端 jar 在元数据的 downloads.server.url。
+            val coreURL = MuHTTPClient.getJsonObject(metaURL)
+                .getAsJsonObject("downloads")
+                .getAsJsonObject("server")
+                .get("url").asString
+            return downloadToTemp(coreURL, "mcjeserver-vanilla", onProgress)
         }
 
         override fun getSettingFiles(): List<String> = emptyList()
@@ -102,13 +109,13 @@ object StandardMCJEServerTypes {
                 .map { it.asString }
 
         override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File {
-            // /versions/{ver} 回的是 { builds: [1, 2, 3, ...] }，取最后一个 build 再问下载地址
+            // /versions/{ver} 回的是 { builds: [1, 2, 3, ...] }，取最后一个 build
             val latestBuild = MuHTTPClient.getJsonObject("$LEAVES_API/versions/$vercode")
                 .getAsJsonArray("builds").last().asInt
-            val raw = MuHTTPClient.getJsonObject("$LEAVES_API/versions/$vercode/builds/$latestBuild")
-                .getAsJsonObject("downloads")
-                .getAsJsonObject("application")
-                .get("url").asString
+            // 注意：v2 的 build 详情里 downloads.application **只有 name 与 sha256，没有 url**
+            // （2026-12-08 踩过：照 Paper 的写法取 "url" 拿到 null，报 getAsString() is null）
+            // jar 直接挂在 `.../builds/{build}/downloads/application` 上，拼出来即可
+            val raw = "$LEAVES_API/versions/$vercode/builds/$latestBuild/downloads/application"
             return downloadToTemp(raw, "mcjeserver-leaves", onProgress)
         }
 

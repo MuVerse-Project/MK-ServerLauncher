@@ -48,6 +48,10 @@ fun Application.initServerRoute() {
                 val msid: String by call.parameters
                 call.respond(MuServerService.deleteMuServer(msid))
             }
+            get("cancel/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.cancelCreateMuServer(msid))
+            }
             get("remove/{msid}") {
                 val msid: String by call.parameters
                 call.respond(MuServerService.removeMuServer(msid))

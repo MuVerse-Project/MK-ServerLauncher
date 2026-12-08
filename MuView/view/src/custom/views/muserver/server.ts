@@ -177,16 +177,57 @@ export const restartMuServer = (msid: string) =>
     MuHttpClient.get<MuMsgPacket>(`api/v1/server/restart/${encodeURIComponent(msid)}`)
         .finally(() => refreshMuServerList());
 
-/** 删除服务器记录 */
+/**
+ * 取消创建：只对还在创建中的服务器有效。
+ *
+ * 与 `deleteMuServer` 分工——这个只用来收拾建到一半的东西，后台部署会被停下、半截目录一并清掉。
+ */
+export const cancelCreateMuServer = (msid: string) =>
+    MuHttpClient.get<MuMsgPacket>(`api/v1/server/cancel/${encodeURIComponent(msid)}`)
+        .finally(() => refreshMuServerList());
+
+/** 彻底删除：连目录一起删，不可恢复；后端只接受已停止的服务器 */
 export const deleteMuServer = (msid: string) =>
     MuHttpClient.get<MuMsgPacket>(`api/v1/server/delete/${encodeURIComponent(msid)}`)
         .finally(() => refreshMuServerList());
 
-/** 创建进度：后端部署在后台跑，前端拿 msid 轮询 */
+/** 移出列表：只摘条目、不删目录 */
+export const removeMuServer = (msid: string) =>
+    MuHttpClient.get<MuMsgPacket>(`api/v1/server/remove/${encodeURIComponent(msid)}`)
+        .finally(() => refreshMuServerList());
+
+/** 创建进度的一条步骤流水 */
+export interface MuCreateStep {
+    /** 毫秒时间戳 */
+    at: number
+    stage: string
+    message: string
+    /** INFO / WARN / ERROR，按它上色 */
+    level: string
+}
+
+/**
+ * 创建进度：后端部署在后台跑，前端拿 msid 轮询。
+ *
+ * 2026-12-08 细化：除原来的 percent / stage / error，还带当前步骤描述、下载字节与步骤流水，
+ * 详情页在「创建中」时把这几个字段摊开显示。
+ */
 export interface MuCreateProgress {
     percent: number
     stage: string
     error?: string | null
+    /** 当前步骤的人话描述 */
+    message?: string
+    /** 已下载字节 */
+    bytesDownloaded?: number
+    /** 总字节，未知为 -1 */
+    bytesTotal?: number
+    /** 下载速度（字节/秒），非下载阶段为 0 */
+    speedBps?: number
+    /** 预计剩余秒数，算不出来为 -1 */
+    etaSeconds?: number
+    /** 按时间排好的步骤流水 */
+    steps?: MuCreateStep[]
 }
 
 export const fetchCreateProgress = (msid: string): Promise<MuCreateProgress | null> =>

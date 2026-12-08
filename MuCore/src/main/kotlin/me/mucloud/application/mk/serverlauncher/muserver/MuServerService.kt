@@ -134,6 +134,21 @@ object MuServerService {
         }
     }
 
+    /**
+     * 取消创建：只对还在 CREATING 的服务器有效，停下后台部署并清掉半截目录。
+     *
+     * @since VoidLand V0 | DEV.2
+     * @author Mu_Mu
+     */
+    fun cancelCreateMuServer(msid: String, cid: Long = Random.nextCallId()): MuPacket{
+        val callback = ServerPool.cancelCreate(msid)
+        return if(callback.isOk){
+            MuMsgOKPacket("MuServer Creation Cancelled", cid)
+        }else{
+            MuMsgErrPacket("MuServer Cancel Failed: ${callback.msg}", cid)
+        }
+    }
+
     fun deleteMuServer(msid: String, cid: Long = Random.nextCallId()): MuPacket{
         val callback = ServerPool.delMuServer(msid)
         return if(callback.isOk){

@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder
 import me.mucloud.application.mk.serverlauncher.mucore.MuConfiguration
 import me.mucloud.application.mk.serverlauncher.mucore.external.AppInfoStatus
 import me.mucloud.application.mk.serverlauncher.mucore.external.SystemMonitor
+import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger
 import me.mucloud.application.mk.serverlauncher.muenv.EnvPool
 import me.mucloud.application.mk.serverlauncher.muenv.JavaEnvironment
 import me.mucloud.application.mk.serverlauncher.muenv.JavaEnvironmentAdapter
@@ -48,10 +49,28 @@ object MuCoreMini {
         SystemMonitor.initMonitor(MuCoreConfiguration.getSystemMonitorInterval())
     }
 
+    /** 关闭只能跑一次：Ktor 的 ApplicationStopping 和 JVM 的 shutdown hook 都会调到这里 */
+    private val stopped = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 关闭。
+     *
+     * 顺序要紧：**先把服务器停干净再保存**，不然存下去的状态还是 RUNNING，
+     * 下次起来会以为它们还在跑（2026-12-08 加的这一段）。
+     *
+     * 停服是阻塞的，但两个入口可能同时进来，所以用原子开关把它们串起来：
+     * 第二次调用直接返回，免得对已经停掉的服务器再来一遍。
+     */
     fun stop() {
+        if (!stopped.compareAndSet(false, true)) return
+
+        MuLogger.info("MuCore", "Shutting down, stopping running servers first...")
+        runCatching { ServerPool.shutdownAll() }
+            .onFailure { MuLogger.warn("MuCore", "shutdownAll failed: ${it.message}") }
         EnvPool.save()
         ServerPool.saveServers()
         SystemMonitor.close()
+        MuLogger.info("MuCore", "Shutdown complete.")
     }
 
     fun getMuCoreInfo(): AppInfoStatus = MuCoreInfo

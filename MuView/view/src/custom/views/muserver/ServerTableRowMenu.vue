@@ -22,12 +22,20 @@ import {
 } from "@shadcn/dialog";
 import {useRouter} from "vue-router";
 import {useI18n} from "vue-i18n";
-import {deleteMuServer, restartMuServer, startMuServer, stopMuServer} from "@view/muserver/server.ts";
+import {
+  deleteMuServer,
+  removeMuServer,
+  restartMuServer,
+  startMuServer,
+  stopMuServer
+} from "@view/muserver/server.ts";
 
 const props = defineProps<{
   msid: string
   running: boolean
   stopped: boolean
+  /** 还在创建中：这时只允许「取消创建」和「查看」，启停与删除都先挡掉 */
+  creating?: boolean
 }>()
 
 const {t} = useI18n()
@@ -58,7 +66,7 @@ const onDetail = () => router.push(`/server/${encodeURIComponent(props.msid)}`)
 <template>
   <div class="flex flex-row gap-2 justify-end items-center">
     <Button variant="ghost" size="sm" @click="onDetail">{{ t("muserver.rowMenu.detail") }}</Button>
-    <Button variant="outline" size="sm" :disabled="!props.stopped" @click="onStart">
+    <Button variant="outline" size="sm" :disabled="!props.stopped || props.creating" @click="onStart">
       {{ t("muserver.rowMenu.start") }}
     </Button>
     <Button variant="outline" size="sm" :disabled="!props.running" @click="onStop">
@@ -88,29 +96,48 @@ const onDetail = () => router.push(`/server/${encodeURIComponent(props.msid)}`)
       </AlertDialogContent>
     </AlertDialog>
 
-    <Dialog>
-      <DialogTrigger as-child>
-        <Button variant="ghost" size="sm" class="text-destructive" :disabled="!props.stopped">
-          {{ t("muserver.rowMenu.delete") }}
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{{ t("muserver.rowMenu.deleteTitle") }}</DialogTitle>
-        </DialogHeader>
-        <span>{{ t("muserver.rowMenu.deleteDesc") }}</span>
-        <DialogFooter>
-          <DialogClose>
-            <Button variant="outline">{{ t("muserver.rowMenu.cancel") }}</Button>
-          </DialogClose>
-          <DialogClose>
-            <Button variant="destructive" @click="deleteMuServer(props.msid)">
-              {{ t("muserver.rowMenu.confirm") }}
-            </Button>
-          </DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      <!-- 移出列表：不删目录，随时能扫回来 -->
+      <AlertDialog>
+        <AlertDialogTrigger as-child>
+          <Button variant="ghost" size="sm" :disabled="!props.stopped || props.creating">
+            {{ t("muserver.rowMenu.remove") }}
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{{ t("muserver.rowMenu.removeTitle") }}</AlertDialogTitle>
+            <AlertDialogDescription>{{ t("muserver.rowMenu.removeDesc") }}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{{ t("muserver.rowMenu.cancel") }}</AlertDialogCancel>
+            <AlertDialogAction @click="removeMuServer(props.msid)">
+              {{ t("muserver.rowMenu.remove") }}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <!-- 彻底删除：连目录一起删，只给已停止的服务器 -->
+      <AlertDialog>
+        <AlertDialogTrigger as-child>
+          <Button variant="ghost" size="sm" class="text-destructive" :disabled="!props.stopped || props.creating">
+            {{ t("muserver.rowMenu.delete") }}
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{{ t("muserver.rowMenu.deleteTitle2") }}</AlertDialogTitle>
+            <AlertDialogDescription>{{ t("muserver.rowMenu.deleteDesc2") }}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{{ t("muserver.rowMenu.cancel") }}</AlertDialogCancel>
+            <AlertDialogAction class="bg-destructive text-white hover:bg-destructive/90"
+                               @click="deleteMuServer(props.msid)">
+              {{ t("muserver.rowMenu.delete") }}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+    </AlertDialog>
   </div>
 </template>
 

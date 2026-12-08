@@ -107,6 +107,7 @@ const typeLabel = (id: string) => id ? id.charAt(0).toUpperCase() + id.slice(1) 
                   :msid="s.msid"
                   :running="isRunning(s.status)"
                   :stopped="isStopped(s.status)"
+                  :creating="s.status === ServerStatusCode.CREATING"
               />
             </TableCell>
           </TableRow>

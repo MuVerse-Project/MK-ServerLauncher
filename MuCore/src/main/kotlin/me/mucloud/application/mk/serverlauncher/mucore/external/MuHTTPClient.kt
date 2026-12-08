@@ -11,7 +11,20 @@ import java.io.File
 
 object MuHTTPClient {
 
-    private val instance = OkHttpClient()
+    /**
+     * 统一超时。
+     *
+     * 以前是裸 `OkHttpClient()`，默认 10s 连接 / 10s 读——下载几十兆的服务端核心必然超时，
+     * 表现成 `Deploy xxx failed: timeout`，而半截 core.jar 还留在目录里（2026-12-08 踩过）。
+     * 读超时按「单次读」算，只要网络还在吐数据就不会触发；调用超时给足整体时间。
+     */
+    private val instance = OkHttpClient.Builder()
+        .connectTimeout(java.time.Duration.ofSeconds(20))
+        .readTimeout(java.time.Duration.ofMinutes(5))
+        .writeTimeout(java.time.Duration.ofMinutes(2))
+        .callTimeout(java.time.Duration.ofMinutes(20))
+        .retryOnConnectionFailure(true)
+        .build()
 
     /**
      * 解析响应体。

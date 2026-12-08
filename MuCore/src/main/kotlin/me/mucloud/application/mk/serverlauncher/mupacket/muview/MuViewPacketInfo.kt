@@ -28,11 +28,11 @@ val updateMuServerPacketInfo: MuPacketInfo<UpdateMuServerPacket> = object : MuPa
 
         val msscJson = data["MSSC"].asJsonObject
         val mssc = MCJEServer.StartupConfig(
-            minMemory = msscJson["minMemory"].asInt,
-            maxMemory = msscJson["maxMemory"].asInt,
+            minMemory = msscInt(msscJson, "minMemory"),
+            maxMemory = msscInt(msscJson, "maxMemory"),
             hasGui = msscJson.get("hasGui")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
             jvmFlag = msscJson.get("jvmFlags")?.takeIf { !it.isJsonNull }?.asString ?: "",
-            port = msscJson["port"].asInt,
+            port = msscInt(msscJson, "port"),
             autoRestart = msscJson.get("autoRestart")?.takeIf { !it.isJsonNull }?.asBoolean ?: true,
             maxRestartAttempts = msscJson.get("maxRestartAttempts")?.takeIf { !it.isJsonNull }?.asInt ?: 3,
         )
@@ -64,34 +64,56 @@ val createMuServerPacketInfo: MuPacketInfo<CreateMuServerPacket> = object: MuPac
         val msiJson = data["MSI"].asJsonObject
         val msscJson = data["MSSC"].asJsonObject
 
-        val typeId = msiJson["type"].asString
+        // 缺字段时要报「缺的是哪一个」：前端某一项没选中（Select 的空值会变成 undefined，序列化时键直接消失），
+        // 以前这里直接 msiJson["type"].asString，报的是 getAsString() 拿到 null，
+        // 整条链路看不出是哪个字段丢了（2026-12-08 踩过，前后查了一个多小时）
+        val typeId = msiStr(msiJson, "type")
         val typeResult = ServerPool.getType(typeId)
         require(typeResult.isOk) { "Unknown server type: $typeId" }
 
-        val envName = msiJson["env"].asString
+        val envName = msiStr(msiJson, "env")
         val envResult = EnvPool.getEnv(envName)
         require(envResult.isOk) { "The MuEnvironment $envName is invalid" }
 
         val mssc = MCJEServer.StartupConfig(
-            minMemory = msscJson["minMemory"].asInt,
-            maxMemory = msscJson["maxMemory"].asInt,
+            minMemory = msscInt(msscJson, "minMemory"),
+            maxMemory = msscInt(msscJson, "maxMemory"),
             hasGui = msscJson.get("hasGui")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
             jvmFlag = msscJson.get("jvmFlags")?.takeIf { !it.isJsonNull }?.asString ?: "",
-            port = msscJson["port"].asInt,
+            port = msscInt(msscJson, "port"),
             autoRestart = msscJson.get("autoRestart")?.takeIf { !it.isJsonNull }?.asBoolean ?: true,
             maxRestartAttempts = msscJson.get("maxRestartAttempts")?.takeIf { !it.isJsonNull }?.asInt ?: 3,
         )
         val msi = MCJEServer.Info(
             msid = msiJson.get("msid")?.takeIf { !it.isJsonNull && it.asString.isNotBlank() }?.asString
                 ?: ServerPool.randomMSID(),
-            name = msiJson["name"].asString,
-            version = msiJson["version"].asString,
+            name = msiStr(msiJson, "name"),
+            version = msiStr(msiJson, "version"),
             type = typeResult.value!!,
             desc = msiJson.get("desc")?.takeIf { !it.isJsonNull }?.asString ?: "",
             env = envResult.value!!,
         )
         return CreateMuServerPacket(MCJEServer(msi, mssc), cid)
     }
+}
+
+/**
+ * 取一个必填字符串，缺了就直接报字段名。
+ *
+ * 只认「键不存在」和「值是 null」两种缺失；空字符串放过去，由后面的业务校验兜
+ * （版本号之类前端可能合法地留空，语义留给调用方判断）。
+ */
+private fun msiStr(obj: JsonObject, key: String): String {
+    val el = obj.get(key) ?: throw IllegalArgumentException("Invalid create packet >> MSI.$key is missing")
+    require(!el.isJsonNull) { "Invalid create packet >> MSI.$key is null" }
+    return el.asString
+}
+
+/** 取一个必填整数，缺了直接报字段名 */
+private fun msscInt(obj: JsonObject, key: String): Int {
+    val el = obj.get(key) ?: throw IllegalArgumentException("Invalid create packet >> MSSC.$key is missing")
+    require(!el.isJsonNull) { "Invalid create packet >> MSSC.$key is null" }
+    return el.asInt
 }
 
 val importMuServerPacketInfo: MuPacketInfo<ImportMuServerPacket> = object: MuPacketInfo<ImportMuServerPacket>, MuPacket2Core{
