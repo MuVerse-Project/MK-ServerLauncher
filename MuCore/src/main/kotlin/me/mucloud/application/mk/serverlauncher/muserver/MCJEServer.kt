@@ -290,10 +290,16 @@ class MCJEServer(
     fun runMuTasks(): CompletableFuture<Void> {
         return CompletableFuture.runAsync {
             muTaskPool.forEach { tsk ->
-                val proc = ProcessBuilder(tsk).start()
-                proc.errorStream.bufferedReader().use {
-                    info("MuServer-${msi.msid}-MuTask", "Running MuTask.")
-                    sendToView(MuServerLogPacket(this@MCJEServer, MuServerLogPacket.LogLevel.INFO, it.readText()))
+                // stderr 合进 stdout：只读一路，就不会因为另一路缓冲区写满而互相等；
+                // 再逐行读、逐行推给前端——readText() 要等进程退出才返回，任务日志会卡到最后一刻才出来。
+                val proc = ProcessBuilder(tsk).redirectErrorStream(true).start()
+                info("MuServer-${msi.msid}-MuTask", "Running MuTask.")
+                proc.inputStream.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        sendToView(
+                            MuServerLogPacket(this@MCJEServer, MuServerLogPacket.LogLevel.INFO, line)
+                        )
+                    }
                 }
                 if (proc.waitFor() == 0) {
                     sendToView(

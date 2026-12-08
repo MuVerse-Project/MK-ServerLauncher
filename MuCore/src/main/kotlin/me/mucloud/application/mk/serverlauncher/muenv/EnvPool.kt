@@ -2,6 +2,7 @@ package me.mucloud.application.mk.serverlauncher.muenv
 
 import com.google.gson.reflect.TypeToken
 import me.mucloud.application.mk.serverlauncher.MuCoreMini.gson
+import me.mucloud.application.mk.serverlauncher.mucore.MuAppDir
 import me.mucloud.application.mk.serverlauncher.mucore.MuResult
 import me.mucloud.application.mk.serverlauncher.mucore.MuStateResult
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.info
@@ -27,7 +28,15 @@ object EnvPool {
     private const val LOG_PREFIX: String = "MuEnv.Pool"
 
     private val jEnvs: MutableList<JavaEnvironment> = mutableListOf() // In-Memory storage
-    private val envFile: File = File("env.json") // Persistent storage file
+    /**
+     * 持久化文件。
+     *
+     * 走 [MuAppDir]，不再用相对路径——`File("env.json")` 解析的是进程工作目录，
+     * 从别的目录启动、被计划任务拉起、或者两个实例同时开，都会读写到不同的文件。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    private val envFile: File = MuAppDir.root.resolve("env.json").toFile()
     
     init {
         if(!envFile.exists()) {
