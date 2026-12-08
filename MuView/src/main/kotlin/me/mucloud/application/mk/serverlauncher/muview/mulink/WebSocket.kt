@@ -6,6 +6,7 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.websocket.*
 import io.ktor.websocket.*
+import com.google.gson.JsonParser
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.launch
 import me.mucloud.application.mk.serverlauncher.mucore.external.SystemMonitor
@@ -37,31 +38,39 @@ fun Application.initWebSocket() {
                 return@webSocket
             }
 
-            // 两条流必须并发跑：incoming.collect 会一直挂起等客户端消息，
-            // 放在它后面的 msec.collect 永远执行不到（旧实现的推送全哑就是这个原因）。
             val serverInst = callback.value!!
 
-            // 1) 服务端事件（状态 / 日志）推给前端
-            launch {
+            // 0) 先把最近的日志补一遍：前端离开详情页时连接断开，这段时间没人订阅 msec，日志直接丢了。
+            //    先补历史再订阅，顺序才对；反过来旧日志会排到新日志后面。
+            serverInst.logBacklogSnapshot().forEach { sendSerialized(it) }
+
+            // 1) 服务端事件（状态 / 日志）由子协程推给前端
+            val pusher = launch {
                 serverInst.msec.collect { sendSerialized(it) }
             }
 
-            // 2) 客户端发来的包：同样走 MuPacketAPI 反序列化。
-            //    MuPacketAPI4TS 与 MuPacketAPI4KT 同属 MuPacketAPI，前端发来的包也是
-            //    MP_ID / MP_DATA / CID 的结构；可执行包就地 execute()，回包推回前端。
-            launch {
-                incoming.consumeAsFlow().collect { raw ->
-                    if (raw !is Frame.Text) return@collect
+            // 2) 客户端发来的包：**必须在这个块自己的协程里前台收**。
+            //    Ktor 的 webSocket {} 块一旦返回就会关掉连接——以前两条流都 launch 出去、
+            //    块立刻结束，结果握手 101 之后马上被 close，前端一帧也收不到（日志面板全空）。
+            try {
+                for (raw in incoming) {
+                    if (raw !is Frame.Text) continue
                     val parsed = runCatching {
-                        MuPacketFactory.toPacket(gson.toJsonTree(raw.readText()).asJsonObject)
+                        // 直接把帧里的文本当 JSON 解析。
+                        // 以前是 gson.toJsonTree(raw.readText())：readText() 给的是 String，
+                        // toJsonTree 会把它包成一个字符串值，再 asJsonObject 就抛 "Not a JSON Object"，
+                        // 前端发来的包一个都进不来。
+                        MuPacketFactory.toPacket(JsonParser.parseString(raw.readText()).asJsonObject)
                     }.getOrElse { e ->
                         log.warn("WebSocket [Server] cannot parse client packet: ${e.message}")
-                        return@collect
+                        continue
                     }
                     if (parsed is ExecutableMuPacket) {
                         sendSerialized(parsed.execute())
                     }
                 }
+            } finally {
+                pusher.cancel()
             }
         }
     }

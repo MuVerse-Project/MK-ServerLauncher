@@ -35,3 +35,16 @@ export class CreateMuEnvPacket extends MuPacket<CreateMuEnvPacket_MPDataDefiniti
 }
 
 MuPacketRegistry.register("muview.muenv:create", CreateMuEnvPacket)
+
+/**
+ * MuCore 推给 MuView 的环境列表。
+ *
+ * MP_ID: mucore.muenv:list，MP_DATA 是 MuEnv 数组。
+ *
+ * 以前前端只注册了 `muview.muenv:create`，后端这条回来的包没人认识，
+ * 被当成 MuPacketError，MP_DATA 拿不到，环境列表就永远是空的——
+ * 表现成新建服务器时「没有可用 Java 环境」、预设值全空（2026-12-08 查出来的）。
+ */
+export class MuEnvListPacket extends MuPacket<object> {}
+
+MuPacketRegistry.register("mucore.muenv:list", MuEnvListPacket)

@@ -8,7 +8,7 @@ import {
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger
 } from "@shadcn/sidebar"
 import {GalleryVerticalEnd, SquareUserRound, Moon, Sun, Languages, LogOut} from "@lucide/vue"
-import {AppInfo, useLocale, useSidebarMenus} from "@/main.ts"
+import {AppInfo, useLocale, useSidebarMenus} from "@/lib/app"
 import {OverlayScrollbarsComponent} from "overlayscrollbars-vue"
 import {useColorMode} from "@vueuse/core";
 import {TooltipProvider, Tooltip, TooltipContent, TooltipTrigger} from "@shadcn/tooltip";

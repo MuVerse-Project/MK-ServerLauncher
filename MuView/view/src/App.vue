@@ -1,7 +1,7 @@
 <script setup lang="ts">
 
 import {computed, onBeforeMount} from "vue"
-import {AppInfo} from "@/main.ts"
+import {AppInfo} from "@/lib/app"
 
 import '@/style.css'
 import 'vue-sonner/style.css'

@@ -33,12 +33,24 @@ fun Application.initServerRoute() {
             get("availableType") {
                 call.respond(MuServerService.getAvailableServerTypes())
             }
+            get("availableVersion/{type}") {
+                val type: String by call.parameters
+                call.respond(MuServerService.getAvailableVersions(type))
+            }
+            get("createProgress/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.getCreateProgress(msid))
+            }
             get("list") {
                 call.respond(MuServerService.getServerList())
             }
             get("delete/{msid}") {
                 val msid: String by call.parameters
                 call.respond(MuServerService.deleteMuServer(msid))
+            }
+            get("cancel/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.cancelCreateMuServer(msid))
             }
             get("remove/{msid}") {
                 val msid: String by call.parameters
@@ -47,6 +59,10 @@ fun Application.initServerRoute() {
             get("start/{msid}") {
                 val msid: String by call.parameters
                 call.respond(MuServerService.startMuServer(msid))
+            }
+            get("restart/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.restartMuServer(msid))
             }
             get("stop/{msid}") {
                 val msid: String by call.parameters
@@ -58,6 +74,11 @@ fun Application.initServerRoute() {
             }
 
             post("create") {
+                val raw = call.receive<JsonObject>()
+                val mp = MuPacketFactory.toPacket(raw)
+                call.respond(if(mp is ExecutableMuPacket){ mp.execute() } else mp)
+            }
+            post("update") {
                 val raw = call.receive<JsonObject>()
                 val mp = MuPacketFactory.toPacket(raw)
                 call.respond(if(mp is ExecutableMuPacket){ mp.execute() } else mp)
