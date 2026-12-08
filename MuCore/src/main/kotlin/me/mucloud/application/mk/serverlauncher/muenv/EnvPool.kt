@@ -2,6 +2,7 @@ package me.mucloud.application.mk.serverlauncher.muenv
 
 import com.google.gson.reflect.TypeToken
 import me.mucloud.application.mk.serverlauncher.MuCoreMini.gson
+import me.mucloud.application.mk.serverlauncher.mucore.MuAppDir
 import me.mucloud.application.mk.serverlauncher.mucore.MuResult
 import me.mucloud.application.mk.serverlauncher.mucore.MuStateResult
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.info
@@ -27,11 +28,19 @@ object EnvPool {
     private const val LOG_PREFIX: String = "MuEnv.Pool"
 
     private val jEnvs: MutableList<JavaEnvironment> = mutableListOf() // In-Memory storage
-    private val envFile: File = File("env.json") // Persistent storage file
+    /**
+     * 持久化文件。
+     *
+     * 走 [MuAppDir]，不再用相对路径——`File("env.json")` 解析的是进程工作目录，
+     * 从别的目录启动、被计划任务拉起、或者两个实例同时开，都会读写到不同的文件。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    private val envFile: File = MuAppDir.root.resolve("env.json").toFile()
     
     init {
         if(!envFile.exists()) {
-            envFile.createNewFile()
+            envFile.writeText("[]", StandardCharsets.UTF_8) // 别建空文件，空文件会让 scanEnv 解析出 null
         }
         scanLocalJavaEnv()
         scanRuntimeJavaEnv()
@@ -65,15 +74,30 @@ object EnvPool {
      * @return List of JavaEnvironment, element deserialized by JavaEnvironmentAdapter
      */
     fun scanEnv() {
-        if(envFile.exists()){
+        if (!envFile.exists()) return
+        val text = runCatching { envFile.readText(StandardCharsets.UTF_8) }.getOrElse {
+            warn(LOG_PREFIX, "Cannot read ${envFile.name}: ${it.message}")
+            return
+        }
+        // 首次启动 createNewFile 建的是空文件，解析出来是 null，forEach 会抛 NPE。
+        // 空文件按「没有自定义环境」处理，不再让启动失败。
+        if (text.isBlank()) {
+            info(LOG_PREFIX, "${envFile.name} is empty, treat as no custom environment")
+            return
+        }
+        val loaded = runCatching {
             gson.fromJson<List<JavaEnvironment>>(
-                envFile.readText(StandardCharsets.UTF_8),
+                text,
                 object : TypeToken<List<JavaEnvironment>>(){}.type
-            ).forEach{ e ->
-                if(e.name != "Runtime" && e.name != "SysEnv"){
-                    info(LOG_PREFIX, "Registered environment named ${e.name}, path ${e.path}")
-                    addEnv(e.name, e.path.toString())
-                }
+            )
+        }.getOrElse {
+            warn(LOG_PREFIX, "Cannot parse ${envFile.name}: ${it.message}")
+            return
+        } ?: return
+        loaded.forEach { e ->
+            if (e.name != "Runtime" && e.name != "SysEnv") {
+                info(LOG_PREFIX, "Registered environment named ${e.name}, path ${e.path}")
+                addEnv(e.name, e.path.toString())
             }
         }
     }

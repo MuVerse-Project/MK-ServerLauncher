@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AppInfo} from "@/main.ts";
+import {AppInfo} from "@/lib/app";
 import {X} from "@lucide/vue"
 import {Card, CardContent} from "@shadcn/card";
 import {Separator} from "@shadcn/separator";

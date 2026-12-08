@@ -12,10 +12,20 @@ export interface MuEnv{
     EV_LOC: string,
 }
 
+/**
+ * 拉环境列表。
+ *
+ * 以前不管回来的是什么，直接把 MP_DATA 塞进 MuEnvList：包没注册时 MP_DATA 是 undefined，
+ * 列表就变成 undefined，`envs.value.length` 会炸或者当 0 用（2026-12-08 踩过）。
+ * 现在只在拿到数组时才覆盖，失败保留上一次的列表。
+ */
 export const refreshMuEnvList = () =>
     MuHttpClient.get<Object>("api/v1/env/list").then(r => {
-        let mpJson = r as MuPacket
-        MuEnvList.value = mpJson.MP_DATA as MuEnv[]
+        const data = (r as MuPacket)?.MP_DATA
+        if (Array.isArray(data)) {
+            MuEnvList.value = data as MuEnv[]
+        }
+        return MuEnvList.value
     })
 
 export const addMuEnv = (mp: CreateMuEnvPacket) => {

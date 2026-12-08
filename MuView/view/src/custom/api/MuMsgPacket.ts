@@ -43,7 +43,8 @@ export class MuMsgPacket extends ExecutableMuPacketBase<MuMsgPacket_MPDefinition
         if(type === "OK"){
             toast.success(msg)
         }else if(type === "INFO"){
-            toast.info(msg)
+            // INFO 是过程性状态，不该打断操作：只落控制台，不弹 Sonner
+            console.info(`[MuCore] ${msg}`)
         }else if(type === "WARN"){
             toast.warning(msg)
         }else if(type === "ERR"){
