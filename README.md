@@ -6,7 +6,7 @@
 
 
 <div align="center">
-<img alt="Static Badge" src="https://img.shields.io/badge/Version-VoidLand%20V0%20Beta.1-gray?style=flat&labelColor=gray">
+<img alt="Static Badge" src="https://img.shields.io/badge/Version-VoidLand%20V0%20Beta.1-gray?style=flat&labelColor=black">
 </div><br/>
 
 <div align="center">
@@ -69,5 +69,3 @@ GPE（通用化版本）项目请期待 MK-ServerLauncherPro 项目
 - **配置跟随应用目录**：`MK-ServerLauncher.yml` 解析顺序 `-Dmksl.home` → `MKSL_HOME` → 发行态 jar 目录 → 开发态工作目录
 - **多语言**：MuView 前端接入 vue-i18n，中英文可切换
 - **前端**：Vue3 + TailwindCSS v4 + Shadcn/Vue，整体重做为控制台式界面
-
-完整更新记录见 [MuView ChangeLog](MuView/view/CHANGELOG.MD)。
