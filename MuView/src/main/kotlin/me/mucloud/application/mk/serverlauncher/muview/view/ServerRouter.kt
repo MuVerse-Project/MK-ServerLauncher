@@ -1,128 +1,93 @@
 package me.mucloud.application.mk.serverlauncher.muview.view
 
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
-import me.mucloud.application.mk.serverlauncher.muenv.EnvPool
-import me.mucloud.application.mk.serverlauncher.muserver.MCJEServer
-import me.mucloud.application.mk.serverlauncher.muserver.ServerPool
+import io.ktor.server.util.getValue
+import me.mucloud.application.mk.serverlauncher.mupacket.api.ExecutableMuPacket
+import me.mucloud.application.mk.serverlauncher.mupacket.api.MuPacketFactory
+import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgOKPacket
+import me.mucloud.application.mk.serverlauncher.muserver.MuServerService
 import me.mucloud.application.mk.serverlauncher.muview.MuView
-import java.io.File
-import java.util.*
-import java.util.jar.JarFile
 
 fun Application.initServerRoute() {
     routing {
-        get("muclose"){
+        /**
+         * 关闭 MuView。
+         *
+         * 只接受 POST:避免被链接预取、图片加载之类的方式误触发。
+         * 准入由 [me.mucloud.application.mk.serverlauncher.muview.security.MuViewAccessGuard] 统一负责,
+         * 这里不再单独判断来源地址或令牌。
+         *
+         * @since VoidLand V0 | DEV.1
+         * @author Mu_Mu
+         */
+        post("muclose") {
+            call.respond(MuMsgOKPacket("MuView is shutting down."))
             MuView.stop()
         }
         route("api/v1/server") {
-            val sp = ServerPool
             get("availableType") {
-                call.respond(ServerPool.getAvailableTypes())
+                call.respond(MuServerService.getAvailableServerTypes())
+            }
+            get("availableVersion/{type}") {
+                val type: String by call.parameters
+                call.respond(MuServerService.getAvailableVersions(type))
+            }
+            get("createProgress/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.getCreateProgress(msid))
             }
             get("list") {
-                call.respond(ServerPool.getServerList())
+                call.respond(MuServerService.getServerList())
             }
-            get("delete/{name}") {
-                if (!sp.delServer(
-                        call.parameters["name"] ?: return@get call.respond(HttpStatusCode.BadRequest, "Server Name Undefined"))
-                    ) call.respond(HttpStatusCode.BadRequest, "Server Not Found") else call.respond(HttpStatusCode.OK)
+            get("delete/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.deleteMuServer(msid))
             }
-            get("remove/{name}") {
-                ServerPool.removeServer(
-                    call.parameters["name"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-                )
-                call.respond(HttpStatusCode.OK)
+            get("cancel/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.cancelCreateMuServer(msid))
             }
-            get("start/{name}") {
-                (ServerPool.getServer(
-                    call.parameters["name"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-                ) ?: return@get call.respond(HttpStatusCode.BadRequest)).start()
-                call.respond(HttpStatusCode.OK)
+            get("remove/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.removeMuServer(msid))
             }
-            get("stop/{name}") {
-                (ServerPool.getServer(
-                    call.parameters["name"] ?: return@get call.respond(HttpStatusCode.BadRequest)
-                ) ?: return@get call.respond(HttpStatusCode.BadRequest)).stop()
-                call.respond(HttpStatusCode.OK)
+            get("start/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.startMuServer(msid))
+            }
+            get("restart/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.restartMuServer(msid))
+            }
+            get("stop/{msid}") {
+                val msid: String by call.parameters
+                call.respond(MuServerService.stopMuServer(msid, false))
+            }
+            get("forcestop/{msid}"){
+                val msid: String by call.parameters
+                call.respond(MuServerService.stopMuServer(msid, true))
             }
 
             post("create") {
-                call.receive<JsonObject>().also { j ->
-                    try {
-                        MCJEServer(
-                            j["name"].asString,
-                            j["version"].asString,
-                            ServerPool.getType(j["type"].asString),
-                            j["desc"].asString,
-                            j["port"].asInt,
-                            EnvPool.getEnv(j["env"].asString)!!
-                        )
-                    } catch (e: Exception) {
-                        call.respond(HttpStatusCode.BadRequest, e.toString())
-                        e.printStackTrace()
-                    }
-                    call.respond(HttpStatusCode.OK)
-                }
+                val raw = call.receive<JsonObject>()
+                val mp = MuPacketFactory.toPacket(raw)
+                call.respond(if(mp is ExecutableMuPacket){ mp.execute() } else mp)
+            }
+            post("update") {
+                val raw = call.receive<JsonObject>()
+                val mp = MuPacketFactory.toPacket(raw)
+                call.respond(if(mp is ExecutableMuPacket){ mp.execute() } else mp)
             }
 
             post("import") {
-                call.receive<JsonObject>().also { r ->
-                    try {
-                        val target = r["name"].asString
-                        val targetPath = r["path"].asString
-
-                        var type = "Unknown"
-                        var version = "Unknown"
-                        val targetServer = ServerPool.getServer(target)
-                        if (targetServer != null || !File(targetPath).exists()) {
-                            call.respond(HttpStatusCode.BadRequest)
-                        } else {
-                            val targetJar = JarFile(File(targetPath))
-                            type = targetJar.manifest.mainAttributes["Main-Class"].toString().let {
-                                if (it.contains("papermc")) {
-                                    "paper"
-                                } else if (it.contains("leavesmc")) {
-                                    "leaves"
-                                } else {
-                                    "Unknown"
-                                }
-                            }
-                            var versionFile = targetJar.getJarEntry("version.json")
-                            if (versionFile != null) {
-                                JsonParser.parseReader(
-                                    targetJar.getInputStream(versionFile).bufferedReader()
-                                ).asJsonObject.also { version = it["id"].asString }
-                            } else {
-                                versionFile = targetJar.getJarEntry("patch.properties")
-                                if (versionFile != null) {
-                                    Properties().also {
-                                        it.load(targetJar.getInputStream(versionFile))
-                                        version = it.getProperty("version")
-                                    }
-                                }
-                            }
-                        }
-
-                        MCJEServer(
-                            target, version, ServerPool.getType(type),
-                            r["desc"].asString,
-                            r["port"].asInt,
-                            EnvPool.getEnv(r["env"].asString)!!
-                        ).apply {
-                            save()
-                        }
-                        call.respond(HttpStatusCode.OK)
-                    } catch (e: Exception) {
-                        call.respond(HttpStatusCode.BadRequest, e.toString())
-                        e.printStackTrace()
-                    }
-                }
+                val raw = call.receive<JsonObject>()
+                val mp = MuPacketFactory.toPacket(raw)
+                call.respond(if(mp is ExecutableMuPacket){ mp.execute() } else mp)
             }
         }
     }

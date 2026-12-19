@@ -1,0 +1,14 @@
+package me.mucloud.application.mk.serverlauncher.mupacket.mucore.muenv
+
+import com.google.gson.JsonObject
+import me.mucloud.application.mk.serverlauncher.MuCoreMini.gson
+import me.mucloud.application.mk.serverlauncher.muenv.JavaEnvironment
+import me.mucloud.application.mk.serverlauncher.mupacket.api.MuPacketFactory.nextCallId
+import kotlin.random.Random
+
+class MuEnvInfoPacket(
+    val ev: JavaEnvironment,
+    cid: Long = Random.nextCallId(),
+): MuEnvPacket(muEnvInfoPacketInfo, ev, cid){
+    override fun getMEPData(): JsonObject = gson.toJsonTree(ev) as JsonObject
+}

@@ -4,4 +4,18 @@
     { "path": "./tsconfig.app.json" },
     { "path": "./tsconfig.node.json" }
   ],
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@muapi/*": ["./src/api/*"],
+      "@assets/*": ["./src/assets/*"],
+      "@router/*": ["./src/router/*"],
+      "@muview/*": ["./src/views/*"],
+      "@mucom/*": ["./src/components/mucom/*"],
+      "@shadcn/*": ["./src/components/ui/*"],
+      "@com/*": ["./src/custom/components/*"],
+      "@view/*": ["./src/custom/views/*"]
+    }
+  }
 }

@@ -6,7 +6,7 @@ package me.mucloud.application.mk.serverlauncher.muenv
  * - Used for marking Java Development Edition Version and class Version.
  * - Used to determine whether this JDK version can be used in a specific Minecraft Dedicated Server.
  *
- * @since TinyNova V1 | DEV.1
+ * @since VoidLand V0 | DEV.1
  * @author Mu_Cloud
  */
 enum class JavaVersion(
@@ -32,16 +32,17 @@ enum class JavaVersion(
     V23("23", 67),
     V24("24", 68),
     V25("25", 69),
-
+    V26("26", 70),
     ;
 
     override fun toString(): String = code.toString()
 
     companion object{
-        fun get(env: JavaEnvironment): JavaVersion =
-            entries.find { v -> env.getVersionString().startsWith(v.jVer) } ?: UNKNOWN
+        fun getInstance(env: JavaEnvironment): JavaVersion {
+            return entries.find { v -> env.getVersionString().startsWith(v.jVer) } ?: UNKNOWN
+        }
 
-        fun get(code: Int): JavaVersion = entries.find { it.code == code } ?: UNKNOWN
+        fun getInstance(code: Int): JavaVersion = entries.find { it.code == code } ?: UNKNOWN
 
         fun final() = entries.last()
     }

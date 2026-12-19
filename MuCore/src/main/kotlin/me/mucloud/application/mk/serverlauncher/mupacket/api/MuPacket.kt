@@ -1,5 +1,6 @@
 package me.mucloud.application.mk.serverlauncher.mupacket.api
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 
 /**
@@ -7,9 +8,9 @@ import com.google.gson.JsonObject
  *
  * The Core Concept of MuPacketAPI
  *
- * @suppress Incubate API, and may be changed in the future. Do not implement directly! Please extend [AbstractMuPacket]
+ * @suppress Unstable API, and may be changed in the future. Do not implement directly! Please extend [AbstractMuPacket]
  * @see AbstractMuPacket
- * @since RainyZone V1 | DEV.1
+ * @since RainyZone V0 | DEV.1
  * @author Mu_Cloud
  */
 interface MuPacket {
@@ -21,9 +22,9 @@ interface MuPacket {
      *
      * @return The MuPacket ID
      * @see toJson
-     * @since RainyZone V1 | DEV.1
+     * @since RainyZone V0 | DEV.1
      */
-    fun getInfo(): MuPacketInfo<out MuPacket>
+    fun getInfo(): MuPacketInfo<*>
 
     /**
      * ### MuPacket Customized Data
@@ -32,9 +33,9 @@ interface MuPacket {
      *
      * @return The Serialized MuPacket Custom Data as [JsonObject]
      * @see toJson
-     * @since RainyZone V1 | DEV.1
+     * @since RainyZone V0 | DEV.1
      */
-    fun getData(): JsonObject
+    fun getData(): JsonElement
 
     /**
      * ### MuPacket2JSON
@@ -47,16 +48,16 @@ interface MuPacket {
      *
      * @return The Serialized MuPacket as [JsonObject]
      * @see getData
-     * @since RainyZone V1 | DEV.1
+     * @since RainyZone V0 | DEV.1
      */
     fun toJson(): JsonObject
 
     /**
-     * ### MuPacket Timestamp
+     * ### MuPacket Call ID
      *
-     * @return The created Time of MuPacket as Millis
-     * @since RainyZone V1 | DEV.1
+     * @return The Call ID of MuPacket
+     * @since RainyZone V0 | DEV.1
      */
-    fun getTimestamp(): Long
+    fun getCallId(): Long
 
 }

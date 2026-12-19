@@ -4,13 +4,14 @@ plugins{
 }
 
 group = "me.mucloud"
-version = "1.0"
+version = "VoidLand_V0_Beta"
 
 dependencies {
     implementation(kotlin("reflect"))
 
     implementation(libs.bundles.gson.pack)
     implementation(libs.kotlinx.serialization.core)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutinesSwing)
     implementation(libs.netty.all)
     implementation(libs.okHttp)
