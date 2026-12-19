@@ -6,6 +6,10 @@
 
 
 <div align="center">
+<img alt="Static Badge" src="https://img.shields.io/badge/Version-VoidLand%20V0%20Beta.1-gray?style=flat&labelColor=gray">
+</div><br/>
+
+<div align="center">
 <img alt="Static Badge" src="https://img.shields.io/badge/Kotlin-2.2.0-gray?style=flat&logo=kotlin&logoColor=white&labelColor=purple">
 </div><br/>
 
@@ -34,3 +38,36 @@
 MK-ServerLauncher 项目将只专注于基于 Ktor 的全平台实现，且仅对于 Minecraft Dedicated Server 进行开发  
 DPE（桌面版本）项目可以移步至 [MK-ServerLauncherDesktop](https://github.com/MuVerse-Project/MK-ServerLauncherDesktop) 项目  
 GPE（通用化版本）项目请期待 MK-ServerLauncherPro 项目  
+
+---
+
+## 下载与运行 | Download & Run
+
+当前版本：**VoidLand V0 Beta.1**
+
+从 [Releases](https://github.com/MuVerse-Project/MK-ServerLauncher/releases) 下载：
+
+- `MuView-shadow-VoidLand_V0_Beta.1.zip`：单文件 fat jar + 启动脚本（**推荐**，`bin/MuView.bat` 双击即用）
+
+运行需要 Java 21 及以上；首次启动会在应用目录生成 `MK-ServerLauncher.yml`，
+访问 `http://127.0.0.1:20038` 打开 WebUI。
+
+---
+
+## 更新日志 | ChangeLog
+
+### VoidLand V0 Beta.1
+
+首个 Beta 版本，主线功能已可用：
+
+- **服务器管理**：添加、部署、导入、删除、查看服务器，列表与详情页完整
+- **生命周期**：启动 / 停止 / 重启 / 强制关闭，实时日志（着色、自动滚底、跟随开关、清屏）
+- **服务器设置**：端口、Java 环境、内存、JVM 参数、GUI 开关，仅停止状态可改
+- **核心与版本**：Vanilla / Paper / Folia / Leaves 等核心的类型与可用版本在线获取，缓存 5 分钟
+- **创建流程**：后台部署，进度、下载速度、剩余时间逐步上报，支持取消
+- **访问令牌**：整站 Bearer 令牌鉴权，首次部署生成一次性令牌，登录后强制设置自己的令牌
+- **配置跟随应用目录**：`MK-ServerLauncher.yml` 解析顺序 `-Dmksl.home` → `MKSL_HOME` → 发行态 jar 目录 → 开发态工作目录
+- **多语言**：MuView 前端接入 vue-i18n，中英文可切换
+- **前端**：Vue3 + TailwindCSS v4 + Shadcn/Vue，整体重做为控制台式界面
+
+完整更新记录见 [MuView ChangeLog](MuView/view/CHANGELOG.MD)。
