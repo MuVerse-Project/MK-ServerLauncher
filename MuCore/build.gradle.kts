@@ -4,7 +4,7 @@ plugins{
 }
 
 group = "me.mucloud"
-version = "1.0"
+version = "VoidLand_V0_Beta"
 
 dependencies {
     implementation(kotlin("reflect"))

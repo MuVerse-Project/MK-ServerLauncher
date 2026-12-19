@@ -32,7 +32,7 @@ import me.mucloud.application.mk.serverlauncher.muserver.ServerPool
 
 object MuCoreMini {
 
-    private val MuCoreInfo: AppInfoStatus = AppInfoStatus("MuCore DEV Beta", "VoidLand V0")
+    private val MuCoreInfo: AppInfoStatus = AppInfoStatus("MuCore DEV Beta", "VoidLand V0 Beta.1")
     private val MuCoreConfiguration: MuConfiguration = MuConfiguration()
     val gson: Gson = GsonBuilder()
         .setPrettyPrinting()
