@@ -47,10 +47,11 @@ GPE（通用化版本）项目请期待 MK-ServerLauncherPro 项目
 
 从 [Releases](https://github.com/MuVerse-Project/MK-ServerLauncher/releases) 下载：
 
-- `MuView-shadow-VoidLand_V0_Beta.1.zip`：单文件 fat jar + 启动脚本（**推荐**，`bin/MuView.bat` 双击即用）
+- `MuView-shadow-VoidLand_V0_Beta.1.zip`：**单个 fat jar**，解压后 `java -jar` 直接跑（**推荐**）
+- `MuView-VoidLand_V0_Beta.1.zip`：application 发行包，`lib/` 下是散装依赖 jar + `bin/` 启动脚本，适合调试或单独换依赖
 
-运行需要 Java 21 及以上；首次启动会在应用目录生成 `MK-ServerLauncher.yml`，
-访问 `http://127.0.0.1:20038` 打开 WebUI。
+运行需要 Java 21 及以上。用 shadow 包时：`java -jar MK-ServerLauncher-VoidLand_V0_Beta.1.jar`；
+首次启动会在应用目录生成 `MK-ServerLauncher.yml`，访问 `http://127.0.0.1:20038` 打开 WebUI。
 
 ---
 
