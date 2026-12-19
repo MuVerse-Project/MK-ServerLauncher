@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "me.mucloud"
-version = "0-beta1"
+version = "VoidLand_V0_Beta.1"
 
 application {
     mainClass = "me.mucloud.application.mk.serverlauncher.muview.ApplicationKt"
@@ -52,6 +52,7 @@ tasks{
 
     shadowJar{
         mustRunAfter(buildMuView)
+        archiveFileName.set("${project.parent?.name}_$version.jar")
         isZip64 = true
     }
 

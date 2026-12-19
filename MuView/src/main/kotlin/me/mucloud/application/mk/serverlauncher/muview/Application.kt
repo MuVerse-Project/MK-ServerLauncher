@@ -14,6 +14,7 @@ import io.ktor.server.routing.*
 import io.ktor.server.sessions.*
 import io.ktor.server.websocket.*
 import me.mucloud.application.mk.serverlauncher.MuCoreMini
+import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger
 import me.mucloud.application.mk.serverlauncher.muenv.JavaEnvironment
 import me.mucloud.application.mk.serverlauncher.muenv.JavaEnvironmentAdapter
 import me.mucloud.application.mk.serverlauncher.mupacket.api.MuPacket
@@ -51,6 +52,7 @@ fun main() {
     MuView.addShutdownHook(MuCore::stop)
     MuView.monitor.subscribe(ApplicationStopping) { MuCore.stop() }
     MuView.start(wait = true)
+    MuLogger.info("iLoveMu!", "Starting MK-ServerLauncher | Ver.${MuCore.getMuCoreInfo().ver}")
 }
 
 fun Application.installPlugins(){
