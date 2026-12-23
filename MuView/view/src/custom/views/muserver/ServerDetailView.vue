@@ -20,13 +20,14 @@ import {
 } from "@shadcn/alert-dialog";
 import {Loader} from "@/components/ai-elements/loader";
 import {Collapsible, CollapsibleContent, CollapsibleTrigger} from "@shadcn/collapsible";
-import {ChevronDown, CircleCheck, CircleX, ListTree} from "@lucide/vue";
+import {Check, ChevronDown, Circle, CircleCheck, CircleX, ListTree} from "@lucide/vue";
 import {MuWSConnection} from "@/api/MuCoreConnector.ts";
 import {SendMuServerCommandPacket} from "@/custom/api/MuServerPacket.ts";
 import {
   MuServerList,
   cancelCreateMuServer,
   fetchCreateProgress,
+  type MuCreatePlanStep,
   type MuCreateProgress,
   refreshMuServerList,
   restartMuServer,
@@ -83,8 +84,10 @@ let tsk = -1;
  * 只在「创建中 / 创建失败」时拉，创建完成后不再轮询，那一块也随之消失（2026-12-08 改的流程）。
  */
 const createProgress = ref<MuCreateProgress | null>(null);
-/** 步骤清单默认展开：创建过程中大家最想看的就是它 */
-const stepsOpen = ref(true);
+/** 详细流水折叠：默认收起，Stepper 才是主视图 */
+const stepsOpen = ref(false);
+/** 展开着日志框的步骤 id（点已完成的步骤切换） */
+const openStepId = ref<string | null>(null);
 const createStepBox = ref<HTMLElement | null>(null);
 /** ScrollArea 暴露的 viewport，真正的滚动容器在这儿，不是 createStepBox 那个内层 div */
 const createScrollRef = ref<{ viewport?: HTMLElement | null } | null>(null);
@@ -138,6 +141,76 @@ const downloadText = computed(() => {
   }
   return parts.join(" · ");
 });
+
+/** Stepper 的一步状态 */
+type StepState = "done" | "running" | "pending" | "failed";
+
+interface StepperRow {
+  id: string
+  label: string
+  state: StepState
+  /** 该步骤的最近流水（最多 5 条） */
+  logs: string[]
+}
+
+/**
+ * Stepper 状态推断。
+ *
+ * 1. 当前步：plan 里找 id === progress.stage 的序号。找不到时（accepted / saving / done / error 这类
+ *    不在计划里的 stage）退回「steps 流水里最后出现过的 plan 步骤」；stage === "done" 表示全完成。
+ * 2. 一步的状态：序号 < 当前 → done；=== 当前 → running，有 error 时改成 failed；> 当前 → pending。
+ * 3. 日志：每一步取自己 stage 的流水（最近 5 条）；downloading 不铺（百分比归进度条），
+ *    installing 取主日志里带 [install] 前缀的行（后端把编译输出按行推到这里）。
+ *    当前步若一条流水都没有，用 progress.message 兜底。
+ */
+const stepperRows = computed<StepperRow[]>(() => {
+  const p = createProgress.value;
+  const plan: MuCreatePlanStep[] = p?.stepsPlan ?? [];
+  if (!plan.length) return [];
+
+  const steps = p?.steps ?? [];
+  const finished = p?.stage === "done";
+  const failed = !!p?.error;
+
+  let currentIdx = plan.findIndex((s) => s.id === p?.stage);
+  if (currentIdx === -1 && !finished) {
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const idx = plan.findIndex((s) => s.id === steps[i].stage);
+      if (idx !== -1) {
+        currentIdx = idx;
+        break;
+      }
+    }
+  }
+
+  const logOf = (id: string): string[] => {
+    if (id === "downloading") return [];
+    if (id === "installing") {
+      const tag = "[install]";
+      return logs.value
+          .filter((l) => l.msg.includes(tag))
+          .map((l) => l.msg.slice(l.msg.indexOf(tag) + tag.length).trim())
+          .slice(-5);
+    }
+    return steps.filter((s) => s.stage === id).slice(-5).map((s) => s.message);
+  };
+
+  return plan.map((step, i) => {
+    let state: StepState = "pending";
+    if (finished) state = "done";
+    else if (i < currentIdx) state = "done";
+    else if (i === currentIdx) state = failed ? "failed" : "running";
+
+    let stepLogs = logOf(step.id);
+    if (!stepLogs.length && state === "running" && p?.message) stepLogs = [p.message];
+    return {id: step.id, label: step.label, state, logs: stepLogs};
+  });
+});
+
+const toggleStep = (row: StepperRow) => {
+  if (row.state !== "done") return;
+  openStepId.value = openStepId.value === row.id ? null : row.id;
+};
 
 const stepTime = (at: number) => {
   const d = new Date(at);
@@ -486,6 +559,70 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <!--
+        竖排 Stepper：步骤来自后端 stepsPlan，状态按「当前 stage 在计划里的位置」推。
+        高度链条同流水区：区块 flex-1 min-h-0 -> 内部 ScrollArea h-full。
+      -->
+      <ScrollArea v-if="stepperRows.length" class="mt-2 min-h-0 flex-1 rounded-md border bg-muted/10">
+        <div class="flex flex-col gap-1 p-3">
+          <div
+              v-for="(row, i) in stepperRows"
+              :key="row.id"
+              class="flex gap-2.5"
+          >
+            <!-- 图标列 + 竖线 -->
+            <div class="flex flex-col items-center">
+              <CircleCheck v-if="row.state === 'done'" class="size-4 shrink-0 text-emerald-600"/>
+              <Loader v-else-if="row.state === 'running'" class="size-4 shrink-0 text-muted-foreground"/>
+              <CircleX v-else-if="row.state === 'failed'" class="size-4 shrink-0 text-destructive"/>
+              <Circle v-else class="size-4 shrink-0 text-muted-foreground/50"/>
+              <div v-if="i < stepperRows.length - 1"
+                   class="my-0.5 w-px flex-1"
+                   :class="row.state === 'done' ? 'bg-emerald-600/60' : 'bg-border'"/>
+            </div>
+
+            <!-- 内容列 -->
+            <div class="min-w-0 flex-1 pb-1.5">
+              <div class="flex items-center gap-1.5">
+                <span
+                    class="text-sm"
+                    :class="{
+                      'text-muted-foreground': row.state === 'pending',
+                      'font-medium': row.state === 'running' || row.state === 'failed',
+                      'text-destructive': row.state === 'failed',
+                    }"
+                >{{ row.label }}</span>
+                <span v-if="row.state === 'running'" class="text-xs text-muted-foreground">
+                  {{ t("muserver.detail.stepRunning") }}
+                </span>
+                <span v-if="row.state === 'failed'" class="text-xs text-destructive">
+                  {{ t("muserver.detail.stepFailed") }}
+                </span>
+                <Button
+                    v-if="row.state === 'done' && row.logs.length"
+                    variant="ghost" size="sm"
+                    class="ml-auto h-5 px-1.5 text-xs text-muted-foreground"
+                    @click="toggleStep(row)"
+                >
+                  <ChevronDown
+                      class="size-3.5 transition-transform"
+                      :class="{'rotate-180': openStepId === row.id}"
+                  />
+                </Button>
+              </div>
+
+              <!-- 当前步（进行中/失败）默认展开；已完成的点开才显示 -->
+              <div
+                  v-if="row.logs.length && (row.state === 'running' || row.state === 'failed' || openStepId === row.id)"
+                  class="mt-1 rounded-md border bg-muted/30 p-2 font-mono text-xs leading-relaxed break-all text-muted-foreground"
+              >
+                <div v-for="(line, li) in row.logs" :key="li">{{ line }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </ScrollArea>
+
       <p v-if="createFailed" class="mt-2 shrink-0 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
         {{ createProgress?.error }}
       </p>
@@ -503,7 +640,7 @@ onUnmounted(() => {
               class="group flex w-fit shrink-0 items-center gap-1.5 self-start text-sm text-muted-foreground transition-colors hover:text-foreground"
           >
             <ListTree class="size-4 shrink-0"/>
-            <span class="whitespace-nowrap">{{ t("muserver.detail.createSteps") }}</span>
+            <span class="whitespace-nowrap">{{ t("muserver.detail.detailedSteps") }}</span>
             <ChevronDown class="size-4 shrink-0 transition-transform group-data-[state=open]:rotate-180"/>
           </button>
         </CollapsibleTrigger>

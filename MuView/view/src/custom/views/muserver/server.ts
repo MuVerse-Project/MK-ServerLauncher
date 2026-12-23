@@ -228,6 +228,17 @@ export interface MuCreateProgress {
     etaSeconds?: number
     /** 按时间排好的步骤流水 */
     steps?: MuCreateStep[]
+    /**
+     * Stepper 的骨架：开跑前后端就定好的步骤计划（id 与 stage 对齐）。
+     * requiresLocalBuild 的类型才多一个 installing；旧数据 / 还没开始部署时为空。
+     */
+    stepsPlan?: MuCreatePlanStep[]
+}
+
+/** Stepper 计划里的一步：id 与 stage 同名，label 是后端给的中文默认名 */
+export interface MuCreatePlanStep {
+    id: string
+    label: string
 }
 
 export const fetchCreateProgress = (msid: string): Promise<MuCreateProgress | null> =>

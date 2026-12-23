@@ -150,6 +150,29 @@ class MCJEServer(
      * @param isCancelled 每段检查一次；返回 true 就抛 [ServerPool.MuCreateCancelled] 中断部署
      * @since VoidLand V0 | DEV.1
      */
+    fun buildPlan(): List<ServerPool.MuCreatePlanStep> {
+        // Stepper 的骨架。固定那几步 + 按类型决定要不要 installing——
+        // 但此处不调用 getInstallSteps()：它要等下载完拿到 rawCore 才能问（按核心文件算），
+        // 现在问会拿到假答案。取舍：installing 节点只按 requiresLocalBuild() 预判，
+        // 具体子步骤的 label 不在这里拼；stepsPlan 保持「开跑前就定好、之后不变」的形态，序列化安全。
+        val plan = mutableListOf(
+            ServerPool.MuCreatePlanStep("preparing", "准备服务器目录"),
+            ServerPool.MuCreatePlanStep("resolving", "解析下载地址"),
+            ServerPool.MuCreatePlanStep("downloading", "下载核心"),
+        )
+        // 需要本地编译/安装的类型（Spigot / Forge / NeoForge）先把节点摆上，免得最慢的那类在 Stepper 上少一截。
+        if (msi.type.requiresLocalBuild()) {
+            plan += ServerPool.MuCreatePlanStep("installing", "编译安装核心")
+        }
+        plan += listOf(
+            ServerPool.MuCreatePlanStep("verifying", "校验"),
+            ServerPool.MuCreatePlanStep("writing", "写入 core.jar"),
+            ServerPool.MuCreatePlanStep("eula", "写入 EULA"),
+            ServerPool.MuCreatePlanStep("config", "载入配置"),
+        )
+        return plan
+    }
+
     fun deploy(
         onProgress: (Int, String) -> Unit = { _, _ -> },
         onStep: (Int, String, String) -> Unit = { _, _, _ -> },

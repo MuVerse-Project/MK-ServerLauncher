@@ -97,6 +97,28 @@ object ServerPool {
         /** 预计剩余秒数，算不出来为 -1 */
         val etaSeconds: Int = -1,
         val steps: List<MuCreateStep> = emptyList(),
+        /**
+         * 本次创建的步骤计划（Stepper 用）。
+         *
+         * 和 [steps] 不一样：[steps] 是「已经发生过什么」的流水，这里是「一共要走哪几步」的模板，
+         * 按固定顺序排好，前端据此画 Stepper 并把当前 [stage] 对到对应节点上。
+         * 默认空列表——旧数据 / 还没开始部署时不会多出字段。
+         */
+        val stepsPlan: List<MuCreatePlanStep> = emptyList(),
+    )
+
+    /**
+     * 步骤计划的一条：Stepper 上的一个节点。
+     *
+     * @param id 阶段名，与 [MuCreateProgress.stage] 对齐（preparing / resolving / downloading /
+     *           installing / verifying / writing / eula / config）
+     * @param label 给人看的名字
+     * @since VoidLand V0 | DEV.2
+     * @author Mu_Mu
+     */
+    data class MuCreatePlanStep(
+        val id: String,
+        val label: String,
     )
 
     /** 步骤流水的一条：什么时候、哪一步、在做什么 */
@@ -130,6 +152,28 @@ object ServerPool {
      * 下载阶段每几十毫秒就会来一次，这一步**只覆盖 percent / 字节 / message，不追加步骤流水**，
      * 否则 steps 会被几百条同样的「正在下载」淹掉。要记流水用 [reportStep]。
      */
+    /**
+     * 写入本次创建的步骤计划（Stepper 模板）。
+     *
+     * 在部署开跑前调一次，之后 [reportProgress] / [reportStep] 都从 prev 透传 stepsPlan，
+     * 不会把它冲掉。
+     */
+    private fun reportPlan(msid: String, plan: List<MuCreatePlanStep>) {
+        val prev = createProgress[msid]
+        createProgress[msid] = MuCreateProgress(
+            percent = prev?.percent ?: 0,
+            stage = prev?.stage ?: "accepted",
+            error = prev?.error,
+            message = prev?.message.orEmpty(),
+            bytesDownloaded = prev?.bytesDownloaded ?: 0,
+            bytesTotal = prev?.bytesTotal ?: -1,
+            speedBps = prev?.speedBps ?: 0,
+            etaSeconds = prev?.etaSeconds ?: -1,
+            steps = prev?.steps.orEmpty(),
+            stepsPlan = plan,
+        )
+    }
+
     private fun reportProgress(
         msid: String,
         percent: Int,
@@ -155,6 +199,7 @@ object ServerPool {
             speedBps = speed,
             etaSeconds = eta,
             steps = prev?.steps.orEmpty(),
+            stepsPlan = prev?.stepsPlan.orEmpty(),
         )
         if (stage != "downloading") speedSamples.remove(msid)
     }
@@ -205,6 +250,7 @@ object ServerPool {
             bytesDownloaded = prev?.bytesDownloaded ?: 0,
             bytesTotal = prev?.bytesTotal ?: -1,
             steps = steps,
+            stepsPlan = prev?.stepsPlan.orEmpty(),
         )
     }
 
@@ -225,6 +271,8 @@ object ServerPool {
         val msid = ms.msi.msid
         cancelledCreate.remove(msid)
         reportStep(msid, 0, "accepted", "已受理，进入后台部署队列")
+        // 步骤计划：开跑前先摆好 Stepper 骨架（不含 installing，见 MCJEServer.buildPlan 的注释）
+        reportPlan(msid, ms.buildPlan())
         java.util.concurrent.CompletableFuture.runAsync {
             runCatching {
                 ms.deploy(
