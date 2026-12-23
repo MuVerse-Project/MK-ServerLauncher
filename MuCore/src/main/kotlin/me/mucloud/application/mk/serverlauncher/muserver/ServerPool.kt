@@ -12,7 +12,14 @@ import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.err
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.UNKNOWN
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.PAPER
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.LEAVES
+import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.FORGE
+import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.NEOFORGE
+import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.SPIGOT
+import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.FABRIC
+import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.ARCLIGHT
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.FOLIA
+import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.CATSERVER
+import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.MOHIST
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.VANILLA
 import java.io.File
 import java.io.FileReader
@@ -34,6 +41,13 @@ object ServerPool {
         regType(UNKNOWN)
         regType(PAPER)
         regType(LEAVES)
+        regType(FORGE)
+        regType(NEOFORGE)
+        regType(SPIGOT)
+        regType(FABRIC)
+        regType(CATSERVER)
+        regType(MOHIST)
+        regType(ARCLIGHT)
         regType(FOLIA)
         regType(VANILLA)
     }

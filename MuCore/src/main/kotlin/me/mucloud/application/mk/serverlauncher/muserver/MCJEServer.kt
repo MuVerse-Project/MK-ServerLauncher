@@ -208,9 +208,37 @@ class MCJEServer(
         onStep(70, "verifying", "校验下载结果：${rawCore.name}（${rawCore.length() / 1048576} MB）")
         onProgress(72, "verifying")
 
+        // 有安装步骤的类型（Spigot 编译 / Forge installer）：在写入 core.jar 之前按序执行。
+        // 日志逐行推给前端（走 onStep 流水 + INFO 级），取消与失败都在这里中断。
+        val installSteps = msi.type.getInstallSteps(
+            serverDir = msi.msl,
+            coreFile = rawCore,
+            vercode = msi.version,
+            javaExec = msi.env.getAbsoluteExecPath(),
+        )
+        installSteps.forEachIndexed { idx, step ->
+            if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)
+            val basePct = 72 + (idx * 12 / installSteps.size.coerceAtLeast(1))
+            onStep(basePct, "installing", "(${idx + 1}/${installSteps.size}) ${step.label}")
+            val code = step.execute(
+                workDir = msi.msl,
+                onLog = { line ->
+                    sendToView(MuServerLogPacket(this, MuServerLogPacket.LogLevel.INFO, "[install] $line"))
+                },
+                isCancelled = isCancelled,
+            )
+            if (code !in step.successfulExitCodes) {
+                throw IllegalStateException("${step.label} 失败（exit=$code），详见安装日志")
+            }
+        }
+
+        // 编译/installer 类型的产物不是下载文件本身，交给类型自己定位
+        val coreArtifact = if (installSteps.isEmpty()) rawCore
+            else msi.type.locateCoreArtifact(msi.msl, rawCore, msi.version)
+
         if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)
-        onStep(78, "writing", "写入 core.jar")
-        rawCore.copyTo(instance, overwrite = true)
+        onStep(86, "writing", "写入 core.jar")
+        coreArtifact.copyTo(instance, overwrite = true)
         onProgress(82, "writing")
 
         if (isCancelled()) throw ServerPool.MuCreateCancelled(msi.msid)

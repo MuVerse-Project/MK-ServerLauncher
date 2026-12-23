@@ -4,6 +4,7 @@ import com.google.gson.JsonElement
 import me.mucloud.application.mk.serverlauncher.mucore.MuAppDir
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuHTTPClient
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.err
+import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.warn
 import java.io.File
 import java.net.URL
 
@@ -14,16 +15,41 @@ object StandardMCJEServerTypes {
     private const val FOLIA_API = "https://fill.papermc.io/v3/projects/folia"
     private const val LEAVES_API = "https://api.leavesmc.org/v2/projects/leaves"
 
+    /** Forge 的 promotion 表（`1.21.1-latest -> 52.1.22`），与文件站点同域名，maven 上那份是 404 */
+    private const val FORGE_PROMOTIONS = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
+    /** Forge maven 根，installer 是 `{root}/{mc}-{forge}/{mc}-{forge}-installer.jar` */
+    private const val FORGE_MAVEN = "https://maven.minecraftforge.net/net/minecraftforge/forge"
+    /** NeoForge maven 根，installer 是 `{root}/{ver}/neoforge-{ver}-installer.jar` */
+    private const val NEOFORGE_MAVEN = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
+    /** Spigot 的版本目录（HTML 索引）与 BuildTools */
+    private const val SPIGOT_VERSIONS = "https://hub.spigotmc.org/versions/"
+    private const val BUILDTOOLS_URL = "https://hub.spigotmc.org/jenkins/job/BuildTools/lastSuccessfulBuild/artifact/target/BuildTools.jar"
+    /** Fabric meta：games / loader / installer 三张表都在同一个 base 下 */
+    private const val FABRIC_META = "https://meta.fabricmc.net/v2/versions"
+    /** Arclight（Forge+Bukkit 混合端）候选 builds 端点，按顺序探，第一个回有效 JSON 的就用 */
+    private val ARCLIGHT_BUILDS_ENDPOINTS = listOf(
+        "https://api.arclight.mc.rs/builds",
+        "https://arclight.mc.rs/api/builds",
+        "https://api.arclight.mc.rs/v1/builds",
+    )
+
     /**
      * 下载核心到缓存目录。
      *
      * `onProgress(已下载, 总字节)` 一路透传给 [MuHTTPClient.downloadFile]；
      * 缓存目录改走 `MuAppDir`（以前是 `File("cache")`，从哪儿启动就落在哪儿）；下载中途失败会把半截文件删掉。
+     *
+     * @param ext 落盘扩展名，默认 `.jar`；installer / BuildTools 这类"要跑的不是 core"仍落成 jar
      */
-    private fun downloadToTemp(url: String, prefix: String, onProgress: (Long, Long) -> Unit): File {
+    private fun downloadToTemp(
+        url: String,
+        prefix: String,
+        onProgress: (Long, Long) -> Unit,
+        ext: String = "jar",
+    ): File {
         val dir = MuAppDir.root.resolve("cache").toFile()
         dir.mkdirs()
-        val target = File(dir, "$prefix-core.jar")
+        val target = File(dir, "$prefix-core.$ext")
         return try {
             MuHTTPClient.downloadFile(url, target, onProgress)
             target
@@ -120,6 +146,462 @@ object StandardMCJEServerTypes {
         }
 
         override fun getSettingFiles(): List<String> = emptyList()
+    }
+
+    /**
+     * Forge（模组端）。
+     *
+     * 版本列表走 promotions_slim.json：`promos` 里是 `"1.21.1-latest": "52.1.22"` 这种对，
+     * 把 MC 版本与 Forge 版本拼成 `1.21.1-52.1.22` 一个 vercode。
+     * 下载的是 installer（`{maven}/{mc}-{forge}/{mc}-{forge}-installer.jar`），
+     * 创建流程里再跑 `--installServer`，产物是 `libraries/net/minecraftforge/forge/.../forge-*-server.jar`。
+     *
+     * @since VoidLand V0 | DEV.3
+     */
+    val FORGE = object : MCJEServerType("forge", true, "Forge", "Forge 模组端服务端（installer 安装）") {
+        /** 1.21 线可解析：promos 里 1.21 / 1.21.x 都是 `mc-forge` 形式，同走 maven */
+        override fun getAvailableVersions(): List<String> = runCatching {
+            val promos = MuHTTPClient.getJsonObject(FORGE_PROMOTIONS).getAsJsonObject("promos")
+            promos.entrySet()
+                .mapNotNull { (k, v) ->
+                    if (!k.endsWith("-latest")) return@mapNotNull null
+                    val mc = k.removeSuffix("-latest")
+                    val forge = runCatching { v.asString }.getOrNull() ?: return@mapNotNull null
+                    "$mc-$forge"
+                }
+                .distinct()
+                // 只留 1.21.x 线：promos 里还有 1.1 ~ 1.19 的老版本，它们没有 installer 这条路
+                .filter { it.startsWith("1.21") }
+        }.getOrElse { e ->
+            err("StandardMCJEServerTypeURLFetcher", "Fetch Forge versions failed: ${e.message}")
+            throw e
+        }
+
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File {
+            val url = "$FORGE_MAVEN/${vercode}/forge-${vercode}-installer.jar"
+            return downloadToTemp(url, "mcjeserver-forge-installer", onProgress)
+        }
+
+        override fun getInstallSteps(
+            serverDir: File,
+            coreFile: File,
+            vercode: String,
+            javaExec: String,
+        ): List<InstallStep> = listOf(
+            InstallStep(
+                label = "安装 Forge $vercode（installer --installServer）",
+                command = listOf(javaExec, "-jar", coreFile.absolutePath, "--installServer", serverDir.absolutePath),
+            )
+        )
+
+        /**
+         * installer 产物在 `libraries/net/minecraftforge/forge/<ver>/forge-<ver>-server.jar`。
+         *
+         * 老版本（1.12~1.16）会多一层 `-universal` 后缀，这里先精确名、再按 glob 兜底；
+         * 找不到就把 installer 当核心交回去，让启动阶段自己报 Invalid jarfile，而不是空指针。
+         */
+        override fun locateCoreArtifact(serverDir: File, coreFile: File, vercode: String): File {
+            val lib = serverDir.resolve("libraries/net/minecraftforge/forge")
+            val exact = lib.resolve("$vercode/forge-$vercode-server.jar")
+            if (exact.isFile) return exact
+
+            val dirs: List<File> = lib.listFiles { f -> f.isDirectory }?.toList().orEmpty()
+            val candidates: List<File> = dirs
+                .flatMap { dir ->
+                    dir.listFiles { f -> f.isFile && f.name.contains("server") && f.name.endsWith(".jar") }?.toList().orEmpty()
+                }
+                .sortedByDescending { it.lastModified() }
+            candidates.firstOrNull()?.let { return it }
+
+            warn("StandardMCJEServerTypeURLFetcher", "Forge server jar not found under $lib, fallback to ${coreFile.name}")
+            return coreFile
+        }
+
+        override fun getSettingFiles(): List<String> = emptyList()
+        override fun getModDirectory(): String = "mods"
+        override fun requiresLocalBuild(): Boolean = true
+    }
+
+    /**
+     * NeoForge（模组端）。
+     *
+     * 版本列表走 maven-metadata.xml 的 `<version>` 列表；NeoForge 的版本号自己就是 MC 对应的
+     * 分支（`21.1.x` 是 1.21.1），所以 vercode 直接用 maven 版本号，不再拼 MC 号。
+     * 只留正式版 + 21.1.x 线：`-beta` / `-alpha` 和 20.x 老线都不给选。
+     *
+     * @since VoidLand V0 | DEV.3
+     */
+    val NEOFORGE = object : MCJEServerType("neoforge", true, "NeoForge", "NeoForge 模组端服务端（installer 安装）") {
+        private val VERSION_RE = Regex("""<version>([^<]+)</version>""")
+
+        override fun getAvailableVersions(): List<String> = runCatching {
+            val metadata = MuHTTPClient.getText("$NEOFORGE_MAVEN/maven-metadata.xml")
+            VERSION_RE.findAll(metadata)
+                .map { it.groupValues[1].trim() }
+                .filter { v -> v.startsWith("21.1.") && !v.contains("-") }
+                .distinct()
+                .toList()
+        }.getOrElse { e ->
+            err("StandardMCJEServerTypeURLFetcher", "Fetch NeoForge versions failed: ${e.message}")
+            throw e
+        }
+
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File {
+            val url = "$NEOFORGE_MAVEN/$vercode/neoforge-$vercode-installer.jar"
+            return downloadToTemp(url, "mcjeserver-neoforge-installer", onProgress)
+        }
+
+        override fun getInstallSteps(
+            serverDir: File,
+            coreFile: File,
+            vercode: String,
+            javaExec: String,
+        ): List<InstallStep> = listOf(
+            InstallStep(
+                label = "安装 NeoForge $vercode（installer --installServer）",
+                command = listOf(javaExec, "-jar", coreFile.absolutePath, "--installServer", serverDir.absolutePath),
+            )
+        )
+
+        /**
+         * installer 产物在 `libraries/net/neoforged/neoforge/<ver>/neoforge-<ver>-server.jar`。
+         */
+        override fun locateCoreArtifact(serverDir: File, coreFile: File, vercode: String): File {
+            val lib = serverDir.resolve("libraries/net/neoforged/neoforge")
+            val exact = lib.resolve("$vercode/neoforge-$vercode-server.jar")
+            if (exact.isFile) return exact
+
+            val dirs: List<File> = lib.listFiles { f -> f.isDirectory }?.toList().orEmpty()
+            val candidates: List<File> = dirs
+                .flatMap { dir ->
+                    dir.listFiles { f -> f.isFile && f.name.contains("server") && f.name.endsWith(".jar") }?.toList().orEmpty()
+                }
+                .sortedByDescending { it.lastModified() }
+            candidates.firstOrNull()?.let { return it }
+
+            warn("StandardMCJEServerTypeURLFetcher", "NeoForge server jar not found under $lib, fallback to ${coreFile.name}")
+            return coreFile
+        }
+
+        override fun getSettingFiles(): List<String> = emptyList()
+        override fun getModDirectory(): String = "mods"
+        override fun requiresLocalBuild(): Boolean = true
+    }
+
+    /**
+     * Spigot（本地编译）。
+     *
+     * 不像 Paper 那样有现成 jar：BuildTools 在本地拉源码、用 Gradle 编出 `spigot-<ver>.jar`。
+     * 版本列表是 hub.spigotmc.org/versions/ 的目录索引 HTML（`1.21.1.json` 这种链接），
+     * 所以从 HTML 里正则抽版本号，**不假设有 JSON API**。
+     *
+     * @since VoidLand V0 | DEV.3
+     */
+    val SPIGOT = object : MCJEServerType("spigot", false, "Spigot", "Spigot 服务端（BuildTools 本地编译）") {
+        private val VERSION_LINK_RE = Regex("""href="([0-9]+(?:\.[0-9]+)+)\.json"""")
+
+        override fun getAvailableVersions(): List<String> = runCatching {
+            val html = MuHTTPClient.getText(SPIGOT_VERSIONS)
+            VERSION_LINK_RE.findAll(html)
+                .map { it.groupValues[1] }
+                .distinct()
+                .toList()
+        }.getOrElse { e ->
+            err("StandardMCJEServerTypeURLFetcher", "Fetch Spigot versions failed: ${e.message}")
+            throw e
+        }
+
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File =
+            // 下载的不是核心，是 BuildTools；建出来跑 java -jar BuildTools.jar --rev <ver>
+            downloadToTemp(BUILDTOOLS_URL, "mcjeserver-spigot-buildtools", onProgress)
+
+        override fun getInstallSteps(
+            serverDir: File,
+            coreFile: File,
+            vercode: String,
+            javaExec: String,
+        ): List<InstallStep> = listOf(
+            InstallStep(
+                label = "编译 Spigot $vercode（BuildTools，约需几分钟）",
+                command = listOf(
+                    javaExec,
+                    "-jar", coreFile.absolutePath,
+                    "--rev", vercode,
+                    "--output-dir", serverDir.absolutePath,
+                ),
+            )
+        )
+
+        /**
+         * 产物是 `spigot-<ver>.jar`（落在 serverDir，由 BuildTools 自己拷过来）。
+         * 先按版本名精确找，再 glob `spigot-*.jar` 取最新，去掉 `-sources` / `-javadoc`。
+         */
+        override fun locateCoreArtifact(serverDir: File, coreFile: File, vercode: String): File {
+            val exact = serverDir.resolve("spigot-$vercode.jar")
+            if (exact.isFile) return exact
+
+            val candidates = serverDir.listFiles { f ->
+                f.isFile && f.name.startsWith("spigot-") && f.name.endsWith(".jar") &&
+                        !f.name.contains("-sources") && !f.name.contains("-javadoc")
+            }.orEmpty().sortedByDescending { it.lastModified() }
+            candidates.firstOrNull()?.let { return it }
+
+            warn("StandardMCJEServerTypeURLFetcher", "Spigot jar not found under $serverDir, fallback to ${coreFile.name}")
+            return coreFile
+        }
+
+        override fun getSettingFiles(): List<String> = emptyList()
+        override fun requiresLocalBuild(): Boolean = true
+    }
+
+    /**
+     * Fabric（模组端）。
+     *
+     * 没有 installer 这一步：meta 的 `.../loader/{mc}/{loader}/{installer}/server/jar` 直接就是
+     * 可启动的 server jar（launch jar 里带内置 installer）。vercode 是 `<mc>+<loader>` 组合键。
+     *
+     * @since VoidLand V0 | DEV.3
+     */
+    val FABRIC = object : MCJEServerType("fabric", true, "Fabric", "Fabric 模组端服务端（轻量加载器，直接下 jar）") {
+        val latestLoader: String
+            get() = runCatching {
+                MuHTTPClient.getJsonArray("$FABRIC_META/loader")
+                    .firstOrNull { runCatching { it.asJsonObject.get("stable").asBoolean }.getOrDefault(false) }
+                    ?.asJsonObject?.get("version")?.asString
+                    ?: error("no stable Fabric loader found")
+            }.getOrElse { e ->
+                err("StandardMCJEServerTypeURLFetcher", "Fetch Fabric loader versions failed: ${e.message}")
+                throw e
+            }
+
+        val latestInstaller: String
+            get() = runCatching {
+                MuHTTPClient.getJsonArray("$FABRIC_META/installer")
+                    .firstOrNull { runCatching { it.asJsonObject.get("stable").asBoolean }.getOrDefault(false) }
+                    ?.asJsonObject?.get("version")?.asString
+                    ?: error("no stable Fabric installer found")
+            }.getOrElse { e ->
+                err("StandardMCJEServerTypeURLFetcher", "Fetch Fabric installer versions failed: ${e.message}")
+                throw e
+            }
+
+        override fun getAvailableVersions(): List<String> = runCatching {
+            val loader = latestLoader
+            MuHTTPClient.getJsonArray("$FABRIC_META/game")
+                .filter { runCatching { it.asJsonObject.get("stable").asBoolean }.getOrDefault(false) }
+                .map { "${it.asJsonObject.get("version").asString}+$loader" }
+                .distinct()
+        }.getOrElse { e ->
+            err("StandardMCJEServerTypeURLFetcher", "Fetch Fabric versions failed: ${e.message}")
+            throw e
+        }
+
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File = runCatching {
+            // vercode 是 `<mc>+<loader>`；loader 部分若被别处改过，以组合键为准
+            val parts = vercode.split("+", limit = 2)
+            check(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                err("StandardMCJEServerTypeURLFetcher", "Invalid Fabric vercode: \"$vercode\" (expect <mc>+<loader>)")
+            }
+            val (mc, loader) = parts
+            val installer = latestInstaller
+            val url = "$FABRIC_META/loader/$mc/$loader/$installer/server/jar"
+            downloadToTemp(url, "mcjeserver-fabric", onProgress)
+        }.getOrElse { e ->
+            err("StandardMCJEServerTypeURLFetcher", "Resolve Fabric core failed ($vercode): ${e.message}")
+            throw e
+        }
+
+        override fun getSettingFiles(): List<String> = emptyList()
+        override fun getModDirectory(): String = "mods"
+    }
+
+    /**
+     * Arclight（Forge + Bukkit 混合端）。
+     *
+     * 端点不固定：按 [ARCLIGHT_BUILDS_ENDPOINTS] 顺序探，第一个能解出 build 列表的直接用，
+     * 全都失败就 **不提供版本（空列表）**，不硬编码任何 build 号。
+     */
+    val ARCLIGHT = object : MCJEServerType("arclight", true, "Arclight", "Arclight 混合端服务端（Forge + Bukkit，直接下 jar）") {
+        @Volatile
+        private var resolved: Pair<String, com.google.gson.JsonArray>? = null
+
+        /** 探一轮端点，拿到 (base 端点, build 数组)；失败返回 null 并记 log */
+        private fun resolve(): Pair<String, com.google.gson.JsonArray>? {
+            resolved?.let { return it }
+            for (base in ARCLIGHT_BUILDS_ENDPOINTS) {
+                val arr = runCatching { MuHTTPClient.getJsonArray(base) }.getOrNull() ?: continue
+                if (arr.size() == 0) continue
+                resolved = base to arr
+                return base to arr
+            }
+            err("StandardMCJEServerTypeURLFetcher", "Arclight builds endpoint unavailable, skipping ARCLIGHT type")
+            return null
+        }
+
+        override fun getAvailableVersions(): List<String> = runCatching {
+            val arr = resolve()?.second ?: return emptyList()
+            arr.mapNotNull { el ->
+                val obj = runCatching { el.asJsonObject }.getOrNull() ?: return@mapNotNull null
+                val build = listOf("build", "buildNumber", "id")
+                    .firstNotNullOfOrNull { k -> obj.get(k)?.let { runCatching { it.asString }.getOrNull() } }
+                    ?: return@mapNotNull null
+                val mc = listOf("minecraftVersion", "mcVersion", "minecraft", "mc")
+                    .firstNotNullOfOrNull { k -> obj.get(k)?.let { runCatching { it.asString }.getOrNull() } }
+                val forge = listOf("forgeVersion", "forge")
+                    .firstNotNullOfOrNull { k -> obj.get(k)?.let { runCatching { it.asString }.getOrNull() } }
+                if (mc != null && forge != null) "$mc+$forge+$build" else "$mc+$build"
+            }.distinct()
+        }.getOrElse { e ->
+            err("StandardMCJEServerTypeURLFetcher", "Fetch Arclight versions failed: ${e.message}")
+            emptyList()
+        }
+
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File = runCatching {
+            val (base, arr) = resolve() ?: error("Arclight builds endpoint unavailable")
+            val build = vercode.split("+").last()
+            val obj = arr.mapNotNull { el -> runCatching { el.asJsonObject }.getOrNull() }
+                .firstOrNull { o ->
+                    listOf("build", "buildNumber", "id").any { k ->
+                        o.get(k)?.let { runCatching { it.asString }.getOrNull() } == build
+                    }
+                }
+                ?: error("Arclight build not found: $vercode")
+            val url = listOf("downloadUrl", "url", "file", "assetUrl")
+                .firstNotNullOfOrNull { k -> obj.get(k)?.let { runCatching { it.asString }.getOrNull() } }
+                ?: "$base/$build/download"
+            downloadToTemp(url, "mcjeserver-arclight", onProgress)
+        }.getOrElse { e ->
+            err("StandardMCJEServerTypeURLFetcher", "Resolve Arclight core failed ($vercode): ${e.message}")
+            throw e
+        }
+
+        override fun getSettingFiles(): List<String> = emptyList()
+        override fun getModDirectory(): String = "mods"
+    }
+
+    /**
+     * CatServer（Forge + Bukkit 混合端）。
+     *
+     * 官网 https://catserver.moe 已 301 到 https://catmc.org，下载入口**只**挂在 catserver.moe
+     * （主站首页 `https://catmc.org/` 列出的就是这些直链），所以先 GET 首页把版本列表抠出来：
+     *
+     * - 主版本（首页第一段 Minecraft 行）的 Download 是 `.../download/universal`，不带版号，vercode 用 `latest`
+     * - 其它版本是 `/download/catserver_<ver>` 这种相对链接，vercode 直接用其中的 `<ver>`
+     *
+     * 没有 JSON API：`/download/ume`（Unknown version）、`/api/download`（404）、
+     * `download.catserver.moe`（DNS 不存在）全部废掉，不硬编码任何版本号或直链。
+     * 解析一律 `runCatching`，失败就返回空版本 / 抛错，同 ARCLIGHT。
+     */
+    val CATSERVER = object : MCJEServerType("catserver", true, "CatServer", "CatServer 混合端服务端（Forge + Bukkit，直接下 jar）") {
+        private val PROBE_LOG = "StandardMCJEServerTypeURLFetcher"
+        private val HOME = "https://catmc.org/"
+
+        @Volatile
+        private var cache: Map<String, String>? = null
+
+        /** 从首页抠 `vercode -> 下载 URL`；抓不到就返回 null 并记 log */
+        private fun resolve(): Map<String, String>? {
+            cache?.let { return it }
+            val html = runCatching { MuHTTPClient.getText(HOME) }.getOrElse { e ->
+                err(PROBE_LOG, "Fetch CatServer home failed: ${e.message}")
+                return null
+            }
+            val map = LinkedHashMap<String, String>()
+            // 版本块：`Minecraft: 1.12.2` 紧随的 Download 链接
+            val mc = Regex("""Minecraft:\s*([0-9][0-9.]*)""")
+            val link = Regex("""href="([^"]*?/download/[^"]+)"""")
+            for (m in mc.findAll(html)) {
+                val tail = html.substring(m.range.last + 1, minOf(html.length, m.range.last + 700))
+                val href = link.find(tail)?.groupValues?.getOrNull(1) ?: continue
+                val path = href.substringAfter("/download/", "")
+                if (path.isBlank()) continue
+                val ver = if (path == "universal") "latest" else path.removePrefix("catserver_")
+                val url = if (href.startsWith("http")) href else "https://catserver.moe/download/$path"
+                if (ver.isNotBlank()) map.putIfAbsent(ver, url)
+            }
+            if (map.isEmpty()) {
+                err(PROBE_LOG, "CatServer home parsed 0 versions, skipping CATSERVER type")
+                return null
+            }
+            cache = map
+            return map
+        }
+
+        override fun getAvailableVersions(): List<String> = runCatching {
+            resolve()?.keys?.toList() ?: emptyList()
+        }.getOrElse { e ->
+            err(PROBE_LOG, "Fetch CatServer versions failed: ${e.message}")
+            emptyList()
+        }
+
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File = runCatching {
+            val map = resolve() ?: error("CatServer home unavailable")
+            val url = map[vercode] ?: error("CatServer version not found: $vercode")
+            downloadToTemp(url, "mcjeserver-catserver", onProgress)
+        }.getOrElse { e ->
+            err(PROBE_LOG, "Resolve CatServer core failed ($vercode): ${e.message}")
+            throw e
+        }
+
+        override fun getSettingFiles(): List<String> = emptyList()
+        override fun getModDirectory(): String = "mods"
+    }
+
+    /**
+     * Mohist（Forge + Bukkit 混合端，上游已停止维护）。
+     *
+     * 旧 `https://mohistmc.com/api/v2/...` 已 410（回「This API was removed. Use https://api.mohistmc.com」），
+     * 现用 `https://api.mohistmc.com`：
+     * - 版本表：`GET /project/mohist/versions` → `[{ "name": "1.20.1" }, ...]`
+     * - 下载：`GET /project/mohist/{ver}/builds/latest/download` → 302 到 builds-raw 的 jar
+     *
+     * 下载 URL 是带重定向的 GET（[MuHTTPClient.downloadFile] 默认跟随重定向），
+     * 解析一律 `runCatching`，端点全挂就空版本 / 抛错，不硬编码 build 号。
+     */
+    val MOHIST = object : MCJEServerType("mohist", true, "Mohist", "Mohist 混合端服务端（Forge + Bukkit，直接下 jar；上游已停止维护）") {
+        private val PROBE_LOG = "StandardMCJEServerTypeURLFetcher"
+        private val API = "https://api.mohistmc.com/project/mohist"
+
+        @Volatile
+        private var versions: List<String>? = null
+
+        private fun resolve(): List<String>? {
+            versions?.let { return it }
+            val list = runCatching {
+                MuHTTPClient.getJsonArray("$API/versions").mapNotNull { el ->
+                    runCatching { el.asJsonObject.get("name").asString }.getOrNull()
+                }.filter { it.isNotBlank() }.distinct()
+            }.getOrElse { e ->
+                err(PROBE_LOG, "Fetch Mohist versions failed: ${e.message}")
+                return null
+            }
+            if (list.isEmpty()) {
+                err(PROBE_LOG, "Mohist versions endpoint returned no versions, skipping MOHIST type")
+                return null
+            }
+            versions = list
+            return list
+        }
+
+        override fun getAvailableVersions(): List<String> = runCatching {
+            resolve() ?: emptyList()
+        }.getOrElse { e ->
+            err(PROBE_LOG, "Fetch Mohist versions failed: ${e.message}")
+            emptyList()
+        }
+
+        override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File = runCatching {
+            val avail = resolve() ?: error("Mohist versions endpoint unavailable")
+            check(avail.contains(vercode)) { "Mohist version not available: $vercode" }
+            val url = "$API/$vercode/builds/latest/download"
+            downloadToTemp(url, "mcjeserver-mohist", onProgress)
+        }.getOrElse { e ->
+            err(PROBE_LOG, "Resolve Mohist core failed ($vercode): ${e.message}")
+            throw e
+        }
+
+        override fun getSettingFiles(): List<String> = emptyList()
+        override fun getModDirectory(): String = "mods"
     }
 
     val UNKNOWN = object : MCJEServerType("unknown", false, "Unknown", "未知") {

@@ -72,6 +72,21 @@ object MuHTTPClient {
     fun getJsonArray(url: String, key: String): JsonArray = getJsonObject(url).getAsJsonArray(key)
 
     /**
+     * 取纯文本响应体。
+     *
+     * maven-metadata.xml、版本目录 HTML 索引这类不是 JSON 的东西走这里。
+     *
+     * @since VoidLand V0 | DEV.3
+     */
+    fun getText(url: String): String {
+        val request = Request.Builder().url(url).build()
+        instance.newCall(request).execute().use { i ->
+            check(i.isSuccessful) { "HTTP ${i.code} when fetching $url" }
+            return i.body.string()
+        }
+    }
+
+    /**
      * 下载文件，按 64 KB 回调进度。
      *
      * `onProgress(已下载字节, 总字节)`；总字节拿不到时（chunked 响应）传 -1。
