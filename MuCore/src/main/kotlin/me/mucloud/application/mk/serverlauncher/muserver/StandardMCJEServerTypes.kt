@@ -1,6 +1,7 @@
 package me.mucloud.application.mk.serverlauncher.muserver
 
 import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import me.mucloud.application.mk.serverlauncher.mucore.MuAppDir
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuHTTPClient
 import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.err
@@ -26,12 +27,12 @@ object StandardMCJEServerTypes {
     private const val BUILDTOOLS_URL = "https://hub.spigotmc.org/jenkins/job/BuildTools/lastSuccessfulBuild/artifact/target/BuildTools.jar"
     /** Fabric meta：games / loader / installer 三张表都在同一个 base 下 */
     private const val FABRIC_META = "https://meta.fabricmc.net/v2/versions"
-    /** Arclight（Forge+Bukkit 混合端）候选 builds 端点，按顺序探，第一个回有效 JSON 的就用 */
-    private val ARCLIGHT_BUILDS_ENDPOINTS = listOf(
-        "https://api.arclight.mc.rs/builds",
-        "https://arclight.mc.rs/api/builds",
-        "https://api.arclight.mc.rs/v1/builds",
-    )
+    /** Arclight 官网发布站（前端 SPA，API 在 files.hypoglycemia.icu，旧 api.arclight.mc.rs 已 DNS 失效） */
+    private const val ARCLIGHT_FILES = "https://files.hypoglycemia.icu/v1/files/arclight"
+    /** Arclight 的 MC 版本目录（每个 name 是一个 MC 版本） */
+    private const val ARCLIGHT_MC_ROOT = "$ARCLIGHT_FILES/minecraft"
+    /** 列表请求间隔：同一个 MC 版本要查两次 loaders，别把发布站打急 */
+    private const val ARCLIGHT_LISTING_TTL_MS = 60 * 60 * 1000L
 
     /**
      * 下载核心到缓存目录。
@@ -416,68 +417,112 @@ object StandardMCJEServerTypes {
     }
 
     /**
-     * Arclight（Forge + Bukkit 混合端）。
+     * Arclight 两个底座共用的一套解析/下载逻辑。
      *
-     * 端点不固定：按 [ARCLIGHT_BUILDS_ENDPOINTS] 顺序探，第一个能解出 build 列表的直接用，
-     * 全都失败就 **不提供版本（空列表）**，不硬编码任何 build 号。
+     * 发布站是 `files.hypoglycemia.icu` 的三层目录树（官网前端 SPA 的接口在 main.js 里）：
+     * - `GET /v1/files/arclight/minecraft` → `{ files: [{ name: "1.21", ... }] }` 列出 MC 版本
+     * - `GET /v1/files/arclight/minecraft/{mc}/loaders` → `{ files: [{ name: "forge"|"neoforge"|"fabric", link, ... }] }`
+     * - `GET {loaderDirLink}/versions-snapshot` → `{ files: [{ name: "1.0.2-SNAPSHOT-a3e2991", permlink, link, ... }] }`
+     *
+     * 注意 `link` 是 404 的（`/v1/files/.../versions-snapshot/<name>` 是目录不是对象），
+     * 真正能下的是 `permlink`（`/v1/objects/{sha1}`，回 200 application/octet-stream，是 jar）。
+     *
+     * vercode 是 `<mc>+<loader>+<build>`；两个类型只差 loader 过滤与下载前缀，解析逻辑共用 [ArclightBase]。
      */
-    val ARCLIGHT = object : MCJEServerType("arclight", true, "Arclight", "Arclight 混合端服务端（Forge + Bukkit，直接下 jar）") {
-        @Volatile
-        private var resolved: Pair<String, com.google.gson.JsonArray>? = null
+    open class ArclightBase(
+        id: String,
+        name: String,
+        desc: String,
+        private val loader: String,
+    ) : MCJEServerType(id, true, name, desc) {
+        private val PROBE_LOG = "StandardMCJEServerTypeURLFetcher"
 
-        /** 探一轮端点，拿到 (base 端点, build 数组)；失败返回 null 并记 log */
-        private fun resolve(): Pair<String, com.google.gson.JsonArray>? {
-            resolved?.let { return it }
-            for (base in ARCLIGHT_BUILDS_ENDPOINTS) {
-                val arr = runCatching { MuHTTPClient.getJsonArray(base) }.getOrNull() ?: continue
-                if (arr.size() == 0) continue
-                resolved = base to arr
-                return base to arr
-            }
-            err("StandardMCJEServerTypeURLFetcher", "Arclight builds endpoint unavailable, skipping ARCLIGHT type")
-            return null
-        }
+        /** mc -> 该 MC 版本下该 loader 的构建列表，整体缓存 1 小时（列表里每个 mc 要打两次请求） */
+        @Volatile
+        private var versionsCache: Pair<Long, List<String>>? = null
+
+        /** (mc+build) -> permlink，下载时再查一次并缓存，避免列表和下载各打一次 */
+        @Volatile
+        private var objectCache: Map<String, String> = emptyMap()
+
+        private fun fetchFileList(url: String): List<JsonObject> =
+            MuHTTPClient.getJsonObject(url).get("files").asJsonArray
+                .filterIsInstance<JsonObject>()
+
+        private fun fileField(obj: JsonObject, key: String): String? =
+            obj.get(key)?.let { runCatching { it.asString }.getOrNull() }
 
         override fun getAvailableVersions(): List<String> = runCatching {
-            val arr = resolve()?.second ?: return emptyList()
-            arr.mapNotNull { el ->
-                val obj = runCatching { el.asJsonObject }.getOrNull() ?: return@mapNotNull null
-                val build = listOf("build", "buildNumber", "id")
-                    .firstNotNullOfOrNull { k -> obj.get(k)?.let { runCatching { it.asString }.getOrNull() } }
-                    ?: return@mapNotNull null
-                val mc = listOf("minecraftVersion", "mcVersion", "minecraft", "mc")
-                    .firstNotNullOfOrNull { k -> obj.get(k)?.let { runCatching { it.asString }.getOrNull() } }
-                val forge = listOf("forgeVersion", "forge")
-                    .firstNotNullOfOrNull { k -> obj.get(k)?.let { runCatching { it.asString }.getOrNull() } }
-                if (mc != null && forge != null) "$mc+$forge+$build" else "$mc+$build"
-            }.distinct()
+            versionsCache?.let { (at, list) ->
+                if (System.currentTimeMillis() - at < ARCLIGHT_LISTING_TTL_MS) return list
+            }
+            val mcs = fetchFileList(ARCLIGHT_MC_ROOT)
+                .mapNotNull { fileField(it, "name") }
+                .filter { it.isNotBlank() }
+            val out = mutableListOf<String>()
+            for (mc in mcs) {
+                val loaderObj = runCatching { fetchFileList("$ARCLIGHT_MC_ROOT/$mc/loaders") }
+                    .getOrNull()?.firstOrNull { fileField(it, "name") == loader } ?: continue
+                val loaderDir = fileField(loaderObj, "link") ?: continue
+                val builds = runCatching { fetchFileList("$loaderDir/versions-snapshot") }.getOrNull() ?: continue
+                for (b in builds) {
+                    val build = fileField(b, "name") ?: continue
+                    out += "$mc+$loader+$build"
+                }
+            }
+            val list = out.distinct()
+            versionsCache = System.currentTimeMillis() to list
+            list
         }.getOrElse { e ->
-            err("StandardMCJEServerTypeURLFetcher", "Fetch Arclight versions failed: ${e.message}")
+            err(PROBE_LOG, "Fetch Arclight($loader) versions failed: ${e.message}")
             emptyList()
         }
 
         override fun getCoreFile(vercode: String, onProgress: (Long, Long) -> Unit): File = runCatching {
-            val (base, arr) = resolve() ?: error("Arclight builds endpoint unavailable")
-            val build = vercode.split("+").last()
-            val obj = arr.mapNotNull { el -> runCatching { el.asJsonObject }.getOrNull() }
-                .firstOrNull { o ->
-                    listOf("build", "buildNumber", "id").any { k ->
-                        o.get(k)?.let { runCatching { it.asString }.getOrNull() } == build
-                    }
-                }
-                ?: error("Arclight build not found: $vercode")
-            val url = listOf("downloadUrl", "url", "file", "assetUrl")
-                .firstNotNullOfOrNull { k -> obj.get(k)?.let { runCatching { it.asString }.getOrNull() } }
-                ?: "$base/$build/download"
-            downloadToTemp(url, "mcjeserver-arclight", onProgress)
+            val parts = vercode.split("+")
+            check(parts.size == 3 && parts[0].isNotBlank() && parts[2].isNotBlank()) {
+                err(PROBE_LOG, "Invalid Arclight vercode: \"$vercode\" (expect <mc>+<loader>+<build>)")
+            }
+            val (mc, verLoader, build) = parts
+            check(verLoader == loader) {
+                err(PROBE_LOG, "Arclight loader mismatch: \"$vercode\" for $loader")
+            }
+            val key = "$mc+$build"
+            val permlink = objectCache[key] ?: run {
+                val loaderObj = fetchFileList("$ARCLIGHT_MC_ROOT/$mc/loaders")
+                    .firstOrNull { fileField(it, "name") == loader }
+                    ?: error("Arclight loader $loader not found for $mc")
+                val loaderDir = fileField(loaderObj, "link") ?: error("Arclight loader dir link missing for $mc/$loader")
+                val builds = fetchFileList("$loaderDir/versions-snapshot")
+                val obj = builds.firstOrNull { fileField(it, "name") == build }
+                    ?: error("Arclight build not found: $vercode")
+                val link = fileField(obj, "permlink") ?: fileField(obj, "link")
+                    ?: error("Arclight build $build has no download link")
+                objectCache = objectCache + (key to link)
+                link
+            }
+            downloadToTemp(permlink, "mcjeserver-arclight-$loader", onProgress)
         }.getOrElse { e ->
-            err("StandardMCJEServerTypeURLFetcher", "Resolve Arclight core failed ($vercode): ${e.message}")
+            err(PROBE_LOG, "Resolve Arclight($loader) core failed ($vercode): ${e.message}")
             throw e
         }
 
         override fun getSettingFiles(): List<String> = emptyList()
         override fun getModDirectory(): String = "mods"
     }
+
+    /**
+     * Arclight（NeoForge/Forge + Bukkit 混合端）。
+     *
+     * 发布站 API（同源于官网 arclight.izzel.io 的 SPA：
+     * `GET {ARCLIGHT_MC_ROOT}` → MC 列表；`GET {mc}/loaders` → loader 列表；
+     * `GET {loaderDirLink}/versions-snapshot` → 构建列表，`permlink` 才是可下的 jar）。
+     * 旧 api.arclight.mc.rs 已 DNS 失效，全部 runCatching，不硬编码版本号。
+     */
+    val ARCLIGHT = ArclightBase("arclight", "Arclight", "Arclight 混合端服务端（NeoForge/Forge + Bukkit，直接下 jar）", "forge")
+
+    /** Arclight 的 Fabric 底座，和 Forge 底座同源发布站，只筛 `loaders/fabric`。 */
+    val ARCLIGHT_FABRIC = ArclightBase("arclight-fabric", "Arclight Fabric", "Arclight 混合端服务端（Fabric + Bukkit，直接下 jar）", "fabric")
 
     /**
      * CatServer（Forge + Bukkit 混合端）。

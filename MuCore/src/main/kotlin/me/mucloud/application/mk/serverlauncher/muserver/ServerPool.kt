@@ -17,6 +17,7 @@ import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.SPIGOT
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.FABRIC
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.ARCLIGHT
+import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.ARCLIGHT_FABRIC
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.FOLIA
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.CATSERVER
 import me.mucloud.application.mk.serverlauncher.muserver.StandardMCJEServerTypes.MOHIST
@@ -48,6 +49,7 @@ object ServerPool {
         regType(CATSERVER)
         regType(MOHIST)
         regType(ARCLIGHT)
+        regType(ARCLIGHT_FABRIC)
         regType(FOLIA)
         regType(VANILLA)
     }
