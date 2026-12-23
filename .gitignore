@@ -49,3 +49,6 @@ bin/
 ### Mac OS ###
 .DS_Store
 
+### MuTest ###
+/MuTest/
+/MuCore/src/test/*

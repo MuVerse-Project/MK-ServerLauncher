@@ -1,13 +1,9 @@
 # !!! Do not modify or delete this file when implement or build MK-ServerLauncher !!! #
 
 [versions]
-kotlin = "2.1.21"
-ktor = "3.2.0"
+kotlin = "2.4.10"
+ktor = "3.5.1"
 
-androidx-lifecycle = "2.9.0"
-composeHotReload = "1.0.0-alpha10"
-composeMultiplatform = "1.8.1"
-junit = "4.13.2"
 kotlinx-coroutines = "1.10.2"
 
 [libraries]
@@ -16,7 +12,7 @@ gson-extras = { module = "org.danilopianini:gson-extras", version = "3.3.0" }
 
 netty-all = { module = "io.netty:netty-all", version = "4.2.5.Final" }
 okHttp = { module = "com.squareup.okhttp3:okhttp", version = "5.1.0" }
-nightconfig = { module = "com.electronwill.night-config:yaml", version = "3.6.0" }
+nightconfig = { module = "com.electronwill.night-config:yaml", version = "3.9.0" }
 
 slf4jAPI = { module = "org.slf4j:slf4j-api", version = "2.0.17" }
 
@@ -35,12 +31,9 @@ ktor-server-sessions = { module = "io.ktor:ktor-server-sessions", version.ref = 
 ktor-serialization-gson = { module = "io.ktor:ktor-serialization-gson", version.ref = "ktor" }
 ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
 kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version = "1.8.1" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.8.1" }
 
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
-kotlin-testJunit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
-junit = { module = "junit:junit", version.ref = "junit" }
-androidx-lifecycle-viewmodel = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel", version.ref = "androidx-lifecycle" }
-androidx-lifecycle-runtimeCompose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }
 kotlinx-coroutinesSwing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
 
 [bundles]
@@ -63,7 +56,4 @@ ktor-pack = [
 
 [plugins]
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin"}
-composeHotReload = { id = "org.jetbrains.compose.hot-reload", version.ref = "composeHotReload" }
-composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
-composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+ktor-plugin = { id = "io.ktor.plugin", version.ref = "ktor" }
