@@ -19,8 +19,7 @@ import {
   AlertDialogTrigger
 } from "@shadcn/alert-dialog";
 import {Loader} from "@/components/ai-elements/loader";
-import {Collapsible, CollapsibleContent, CollapsibleTrigger} from "@shadcn/collapsible";
-import {Check, ChevronDown, Circle, CircleCheck, CircleX, ListTree} from "@lucide/vue";
+import {Check, ChevronDown, Circle, CircleCheck, CircleX} from "@lucide/vue";
 import {MuWSConnection} from "@/api/MuCoreConnector.ts";
 import {SendMuServerCommandPacket} from "@/custom/api/MuServerPacket.ts";
 import {
@@ -84,13 +83,10 @@ let tsk = -1;
  * 只在「创建中 / 创建失败」时拉，创建完成后不再轮询，那一块也随之消失（2026-12-08 改的流程）。
  */
 const createProgress = ref<MuCreateProgress | null>(null);
-/** 详细流水折叠：默认收起，Stepper 才是主视图 */
-const stepsOpen = ref(false);
 /** 展开着日志框的步骤 id（点已完成的步骤切换） */
 const openStepId = ref<string | null>(null);
-const createStepBox = ref<HTMLElement | null>(null);
-/** ScrollArea 暴露的 viewport，真正的滚动容器在这儿，不是 createStepBox 那个内层 div */
-const createScrollRef = ref<{ viewport?: HTMLElement | null } | null>(null);
+/** 已并入日志区的创建流水条数：p.steps 是累计数组，靠它只追加新增的那几条 */
+let stepCursor = 0;
 let createTimer = -1;
 
 /** 创建中：状态还在 CREATING，或者拿到的进度还没到 done */
@@ -219,9 +215,30 @@ const stepTime = (at: number) => {
       .join(":");
 };
 
+const normStepLevel = (lvl: string | undefined): string => {
+  const v = String(lvl ?? "").toUpperCase();
+  return v === "WARN" || v === "WARNING" ? "WARN" : v === "ERROR" ? "ERROR" : "INFO";
+};
+
+/** 把还没进过日志区的创建流水按顺序补进来 */
+const mergeCreateSteps = (steps: MuCreateProgress["steps"] | undefined) => {
+  if (!steps) return;
+  if (steps.length < stepCursor) stepCursor = 0; // 进度被重置过（重新创建），从头算
+  if (steps.length === stepCursor) return;
+  const fresh = steps.slice(stepCursor);
+  stepCursor = steps.length;
+  for (const s of fresh) {
+    pushLog(normStepLevel(s.level), `[${s.stage}] ${s.message}`, stepTime(s.at), false);
+  }
+  if (follow.value) void scrollToBottom();
+};
+
 const loadCreateProgress = async () => {
   const p = await fetchCreateProgress(msid);
-  if (p) createProgress.value = p;
+  if (p) {
+    createProgress.value = p;
+    mergeCreateSteps(p.steps);
+  }
   return p;
 };
 
@@ -231,30 +248,6 @@ const onCancelCreate = async () => {
   stopCreatePolling();
   createProgress.value = null;
   await router.push("/server");
-};
-
-/**
- * 取创建步骤真正的滚动容器。
- *
- * ScrollArea 用 defineExpose 暴露的 viewport 在运行时可能被包一层 ref，
- * 直接当 HTMLElement 用会静默失败（滚不动就是这么来的）。这里两种形态都兜住。
- */
-const createViewport = (): HTMLElement | null => {
-  const raw = createScrollRef.value?.viewport as unknown;
-  if (!raw) return createStepBox.value;
-  if (raw instanceof HTMLElement) return raw;
-  const inner = (raw as { value?: unknown })?.value;
-  if (inner instanceof HTMLElement) return inner;
-  // 最后兜底：从 DOM 里找 ScrollArea 的 viewport
-  const el = (createStepBox.value?.closest('[data-slot="scroll-area"]') as HTMLElement | null)
-      ?.querySelector('[data-slot="scroll-area-viewport"]');
-  return (el as HTMLElement | null) ?? createStepBox.value;
-};
-
-const scrollCreateToBottom = async () => {
-  await nextTick();
-  const vp = createViewport();
-  if (vp) vp.scrollTop = vp.scrollHeight;
 };
 
 /**
@@ -292,7 +285,6 @@ const stopCreatePolling = () => {
 const startCreatePolling = () => {
   stopCreatePolling();
   createTimer = window.setInterval(async () => {
-    const wasCreating = isCreating.value;
     const p = await loadCreateProgress();
     if (!p) return;
     // 刚创建完：刷新列表让状态从 CREATING 变过去，留几秒展示「已完成」，再整块收起
@@ -308,21 +300,21 @@ const startCreatePolling = () => {
       void refreshMuServerList();
       return;
     }
-    // 步骤流水变了就滚到底，跟日志一样的习惯
-    if (wasCreating) scrollCreateToBottom();
   }, 700);
 };
 
-const pushLog = (lvl: string, msg: string) => {
-  const d = new Date();
-  const time = [d.getHours(), d.getMinutes(), d.getSeconds()]
-      .map((n) => String(n).padStart(2, "0"))
-      .join(":");
+const pushLog = (lvl: string, msg: string, time?: string, scroll = true) => {
+  if (!time) {
+    const d = new Date();
+    time = [d.getHours(), d.getMinutes(), d.getSeconds()]
+        .map((n) => String(n).padStart(2, "0"))
+        .join(":");
+  }
   logs.value.push({lvl, msg, time});
   if (logs.value.length > 1000) {
     logs.value.splice(0, logs.value.length - 1000);
   }
-  if (follow.value) void scrollToBottom();
+  if (scroll && follow.value) void scrollToBottom();
 };
 
 const scrollToBottom = async () => {
@@ -510,11 +502,10 @@ onUnmounted(() => {
       创建进度：只在「创建中 / 创建失败」时出现，创建完就整块消失。
       新建服务器的弹窗提交完就关了，用户是被直接带到这里的，所以进度必须在这儿。
 
-      视觉上用 AI Elements 的 Loader（转圈的等待提示），步骤区用 ScrollArea 撑满剩余高度。
-      整块**定高**（h-[22rem]），步骤流水在里面自己滚，不跟着内容伸缩。
-      整块**定高**（h-[22rem]），步骤流水在里面自己滚，不跟着内容伸缩。
+      视觉上用 AI Elements 的 Loader（转圈的等待提示），步骤区随内容自然伸缩，上限 22rem 再自己滚。
+      创建流水不再单独展示，已合并进下方日志区。
     -->
-    <Card v-if="showCreateCard" class="flex h-[22rem] min-h-0 flex-col gap-0 overflow-hidden py-3 px-4">
+    <Card v-if="showCreateCard" class="flex max-h-[22rem] min-h-0 flex-col gap-0 overflow-hidden py-3 px-4">
       <!-- 标题行：左边是状态图标与文字，右边是「取消创建」或「收起」 -->
       <div class="flex shrink-0 items-center gap-2">
         <Loader v-if="isCreating" class="size-4 text-muted-foreground"/>
@@ -637,55 +628,6 @@ onUnmounted(() => {
       <p v-if="createFailed" class="mt-2 shrink-0 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
         {{ createProgress?.error }}
       </p>
-
-      <!--
-        步骤流水区。
-        用 Collapsible 直接写：只要一个能折叠的清单，不需要 Task 那套任务语义。
-        高度链条逐级写死，ScrollArea 才拿得到确定高度：
-        卡片(flex-col, 定高) -> 本块(flex-1) -> ScrollArea(h-full)，每级都要 min-h-0。
-      -->
-      <Collapsible v-model:open="stepsOpen" class="mt-3 flex min-h-0 flex-1 flex-col">
-        <CollapsibleTrigger as-child>
-          <button
-              type="button"
-              class="group flex w-fit shrink-0 items-center gap-1.5 self-start text-sm text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ListTree class="size-4 shrink-0"/>
-            <span class="whitespace-nowrap">{{ t("muserver.detail.detailedSteps") }}</span>
-            <ChevronDown class="size-4 shrink-0 transition-transform group-data-[state=open]:rotate-180"/>
-          </button>
-        </CollapsibleTrigger>
-
-        <CollapsibleContent class="mt-2 flex min-h-0 flex-1 flex-col">
-          <ScrollArea ref="createScrollRef" class="h-full min-h-0 rounded-md border bg-muted/20">
-            <div ref="createStepBox" class="flex flex-col gap-1.5 p-3">
-              <!--
-                一条一行：时间 [阶段] 正文。
-                阶段名不固定宽度、不截断，长名字（downloading）也不会被吃掉。
-              -->
-              <div
-                  v-for="(s, i) in (createProgress?.steps ?? [])"
-                  :key="i"
-                  class="font-mono text-xs leading-relaxed break-all"
-              >
-                <span class="opacity-60">{{ stepTime(s.at) }}</span>
-                <span
-                    class="ml-2"
-                    :class="{
-                      'text-destructive': s.level === 'ERROR',
-                      'text-warning': s.level === 'WARN',
-                      'opacity-60': s.level !== 'ERROR' && s.level !== 'WARN',
-                    }"
-                >[{{ s.stage }}]</span>
-                <span class="ml-2">{{ s.message }}</span>
-              </div>
-              <div v-if="!(createProgress?.steps ?? []).length" class="text-xs text-muted-foreground">
-                {{ t("muserver.detail.waitingCreate") }}
-              </div>
-            </div>
-          </ScrollArea>
-        </CollapsibleContent>
-      </Collapsible>
     </Card>
 
     <div v-if="server" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
