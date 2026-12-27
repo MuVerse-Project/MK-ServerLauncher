@@ -217,12 +217,26 @@ object MuServerService {
         }
     }
 
-    // TODO: Unstable in ServerPool & MCJEServer
+    /**
+     * 停止 / 强制停止：按 [MCJEServer.stopMuServer] 的真实执行结果回包。
+     *
+     * 以前不管成没成功一律回 OK，前端看不到失败、强停按钮也一直亮着像没反应。
+     *
+     * @author Mu_Mu
+     */
     fun stopMuServer(msid: String, enforce: Boolean, cid: Long = Random.nextCallId()): MuPacket{
         val callback = ServerPool.getMuServer(msid)
         return if(callback.isOk){
-            callback.value!!.stopMuServer(enforce)
-            MuMsgOKPacket("MuServer Stopped", cid)
+            val server = callback.value!!
+            val done = server.stopMuServer(enforce)
+            if (done) {
+                MuMsgOKPacket(if (enforce) "MuServer Force Stopped" else "MuServer Stopped", cid)
+            } else {
+                MuMsgErrPacket(
+                    "MuServer ${if (enforce) "Force Stop" else "Stop"} Failed: not stopped (status=${server.mss.name})",
+                    cid
+                )
+            }
         }else{
             MuMsgErrPacket("MuServer Stop Failed: ${callback.msg}", cid)
         }
