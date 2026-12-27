@@ -51,6 +51,8 @@ const onStop = () => {
 }
 
 const onForceStop = () => {
+  // 明确停止 / 创建中的没有可强杀的进程，后端也会拒
+  if (props.stopped || props.creating) return
   stopMuServer(props.msid, true)
 }
 
@@ -77,7 +79,8 @@ const onDetail = () => router.push(`/server/${encodeURIComponent(props.msid)}`)
     </Button>
     <AlertDialog>
       <AlertDialogTrigger as-child>
-        <Button variant="outline" size="sm" :disabled="!props.running">
+        <!-- 卡在 ERROR / STOPPING 时也可能还有残留进程，「运行中」之外也要留强停入口 -->
+        <Button variant="outline" size="sm" :disabled="props.stopped || props.creating">
           {{ t("muserver.rowMenu.forceStop") }}
         </Button>
       </AlertDialogTrigger>

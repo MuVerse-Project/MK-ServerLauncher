@@ -30,6 +30,9 @@ private const val LOG_PREFIX: String = "MuServer"
 /** 自动重开前的等待，留一点时间让端口和世界锁释放 */
 private const val AUTO_RESTART_DELAY_MS: Long = 5000
 
+/** 强制停止后等进程退出的上限；超时再兜底强杀一次并判失败 */
+private const val FORCE_STOP_TIMEOUT_MS: Long = 8000
+
 /**
  * 启动完成信号：`Done (3.214s)! For help, type "help"`
  *
@@ -343,8 +346,9 @@ class MCJEServer(
     /**
      * 停止服务器。
      *
-     * 只负责把状态推到 STOPPING 并发出 stop；最终 STOPPED 由 onProcessExit 收尾。
-     * 不做超时强杀 —— 由用户从前端「强制关闭」按钮触发 [enforce]。
+     * 普通停止只负责把状态推到 STOPPING 并发出 stop；最终 STOPPED 由 onProcessExit 收尾。
+     * 强制停止 [enforce] 或 STARTING 阶段则直接杀进程树，**同步等到进程真的退出**再复位状态，
+     * 按真实结果返回 —— 前端据此提示成功/失败，不再无脑显示 OK。
      *
      * ## 为什么允许在 STOPPING 状态下重发
      *
@@ -352,32 +356,258 @@ class MCJEServer(
      * `Command exception: /stop`）。以前一进 STOPPING 再点就直接 return，状态就永远卡在
      * 「停止中」，只能等进程自己退。现在 STOPPING 下再点会重发一次，给用户一条退路。
      *
-     * ## STARTING 阶段直接硬关
+     * ## 强制停止的适用状态
      *
-     * 进程还没加载完，控制台指令大概率不认；这时候温柔地发 stop 等于等死，直接 destroyForcibly。
+     * STARTING / RUNNING / STOPPING / RESTARTING / IN_ERROR / ERROR 都可能有进程还在（卡死 /
+     * 自动重启间隔里 / 状态错乱），一律允许强停：先按 pid 识别是不是这台的 core.jar 进程，
+     * 再杀进程树并等它退。明确 STOPPED 的直接返回 false，不去碰可能被复用的 pid；
+     * PREPARING（只是跑 MuTasks，服务端进程还没起）与 CREATING 也只回 false。
      *
-     * @param enforce 直接 destroyForcibly，对应 /api/v1/server/forcestop/{msid}
+     * @param enforce 强杀进程树并等待退出，对应 /api/v1/server/forcestop/{msid}
+     * @return 是否真的停下来了（STOPPED 且进程已不在）
      * @since VoidLand V0 DEV.1
      */
-    fun stopMuServer(enforce: Boolean = false) {
+    fun stopMuServer(enforce: Boolean = false): Boolean {
         val gen = generation.get()
-        when (mss) {
+        return when (mss) {
+            // 进程还没加载完（STARTING），控制台指令大概率不认：普通停止也直接硬关（沿用原行为）
             ServerStatus.STARTING -> {
                 info(LOG_PREFIX, "${msi.msid} stop requested while STARTING, force killing.")
-                transition(ServerStatus.STOPPING, gen)
-                runCatching { msp.destroyForcibly() }
+                forceStopProcess(gen)
+            }
+
+            // 这几个状态下是否还有进程说不准（自动重启间隔 / 状态错乱），只接受强制停止
+            ServerStatus.RESTARTING, ServerStatus.IN_ERROR, ServerStatus.ERROR -> {
+                if (enforce) {
+                    info(LOG_PREFIX, "${msi.msid} force stopping while ${mss.name}.")
+                    forceStopProcess(gen)
+                } else {
+                    warn(LOG_PREFIX, "${msi.msid} stop requested while ${mss.name}，忽略（请用强制停止）")
+                    false
+                }
             }
 
             ServerStatus.RUNNING -> {
-                transition(ServerStatus.STOPPING, gen)
-                requestStop(gen, enforce)
+                if (enforce) {
+                    info(LOG_PREFIX, "${msi.msid} force stopping.")
+                    forceStopProcess(gen)
+                } else {
+                    transition(ServerStatus.STOPPING, gen)
+                    requestStop(gen)
+                    true
+                }
             }
 
-            // 已经发过 stop 但进程没退：允许重发，别再锁死
-            ServerStatus.STOPPING -> requestStop(gen, enforce)
+            // 已经发过 stop 但进程没退：普通停止重发一次，强制停止直接杀
+            ServerStatus.STOPPING -> {
+                if (enforce) {
+                    info(LOG_PREFIX, "${msi.msid} force stopping while STOPPING.")
+                    forceStopProcess(gen)
+                } else {
+                    requestStop(gen)
+                    true
+                }
+            }
 
-            else -> return
+            // 明确 STOPPED / 还没起进程：没有可停的目标，也别碰可能被复用的 pid
+            ServerStatus.STOPPED -> {
+                if (enforce) warn(LOG_PREFIX, "${msi.msid} 已是 STOPPED，无需强制停止")
+                false
+            }
+
+            else -> {
+                if (enforce) warn(LOG_PREFIX, "${msi.msid} 当前 ${mss.name}，没有可强停的进程")
+                false
+            }
         }
+    }
+
+    /**
+     * 强制停止：找到这台服务器的服务端进程（本进程句柄 [msp] 或 `mksl.lck` 里的 pid），
+     * 杀整个进程树并等它真的退出，确认 `!isAlive` 后才清锁、复位到 STOPPED。
+     *
+     * 不依赖 `msp` 是否初始化 —— 接管来的进程（[adoptRunningProcess]）没有 [msp]，
+     * 以前这里直接 `msp.destroyForcibly()` 抛 UninitializedPropertyAccessException 被吞掉了。
+     *
+     * @return 进程已退出（或本来就不在了）返回 true；进程仍活着返回 false
+     */
+    private fun forceStopProcess(gen: Int): Boolean {
+        val lockFile = msi.msl.resolve("mksl.lck")
+        val target = when (val lookup = resolveServerProcess()) {
+            is ProcessLookup.Found -> lookup.target
+            is ProcessLookup.Unverified -> {
+                // pid 还在但不是（或无法确认是）这台的进程：拒绝误杀，如实报失败
+                warn(LOG_PREFIX, "${msi.msid} 强制停止失败：pid=${lookup.pid} 归属无法确认，拒绝强杀")
+                transition(ServerStatus.ERROR, gen)
+                return false
+            }
+            ProcessLookup.Absent -> {
+                // 进程本来就已经不在了：清掉残留锁并复位，不算失败
+                info(LOG_PREFIX, "${msi.msid} 强制停止：进程已不在，清理残留锁并复位")
+                clearProcessArtifacts(lockFile)
+                finishStopped(gen)
+                return true
+            }
+        }
+        val handle = target.handle
+        if (!handle.isAlive()) {
+            clearProcessArtifacts(target.lockFile)
+            finishStopped(gen)
+            return true
+        }
+
+        info(LOG_PREFIX, "${msi.msid} force stopping pid=${handle.pid()} (${target.source})")
+        killProcessTree(handle)
+
+        // 等进程真正退出（Windows 上 taskkill 返回后通常已经退了）
+        val exited = runCatching { handle.onExit().get(FORCE_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.isSuccess
+        if (!exited) {
+            // 超时兜底：直接强杀一次，再等一小段
+            warn(LOG_PREFIX, "${msi.msid} pid=${handle.pid()} 在 ${FORCE_STOP_TIMEOUT_MS}ms 内未退出，兜底强杀")
+            runCatching { handle.destroyForcibly() }
+            runCatching { handle.onExit().get(2_000, TimeUnit.MILLISECONDS) }
+        }
+
+        val stillAlive = runCatching { handle.isAlive }.getOrDefault(false)
+        if (stillAlive) {
+            warn(LOG_PREFIX, "${msi.msid} 强制停止失败：pid=${handle.pid()} 仍然存活")
+            // 不静默卡在 STOPPING：如实标成 ERROR，前端能看到真实状态
+            transition(ServerStatus.ERROR, gen)
+            return false
+        }
+
+        // 确认进程已不在，再清锁文件、复位
+        clearProcessArtifacts(target.lockFile)
+        finishStopped(gen)
+        info(LOG_PREFIX, "${msi.msid} force stopped pid=${handle.pid()}")
+        return true
+    }
+
+    /** 强停/收尾时清掉运行时产物：锁文件、stdin 写入端；不在这里碰状态。 */
+    private fun clearProcessArtifacts(lockFile: File) {
+        runCatching { lockFile.delete() }
+        runCatching { stdinWriter?.close() }
+        stdinWriter = null
+    }
+
+    /** 强停确认进程已退出后把状态复位到 STOPPED（工作协程也在用 generation 丢弃旧事件）。 */
+    private fun finishStopped(gen: Int) {
+        if (gen != generation.get()) return
+        if (mss != ServerStatus.STOPPED) mss = ServerStatus.STOPPED
+    }
+
+    /**
+     * 找到这台服务器的服务端进程。
+     *
+     * 顺序：1) 自己拉起的 [msp]（有 Process 对象，最准，不走命令行核对）；
+     * 2) `mksl.lck` 里的 pid —— 必须用 [isOwnedServerProcess] 核对命令行确实是这台的 core.jar，
+     * 防止 pid 被系统复用后杀了无关进程。
+     *
+     * @return [ProcessLookup.Found] 找到并确认；[ProcessLookup.Unverified] pid 还活着但归属无法确认；
+     *         [ProcessLookup.Absent] 已经没有活着的目标进程
+     */
+    private fun resolveServerProcess(): ProcessLookup {
+        val lockFile = msi.msl.resolve("mksl.lck")
+        if (::msp.isInitialized) {
+            val proc = msp
+            if (proc.isAlive) {
+                return ProcessLookup.Found(ServerProcessTarget(proc.toHandle(), "msp", lockFile))
+            }
+        }
+
+        val pid = readLockPid(lockFile)
+        if (pid != null && pid > 0L) {
+            val handle = ProcessHandle.of(pid).orElse(null)
+            if (handle != null && handle.isAlive) {
+                return if (isOwnedServerProcess(handle, pid)) {
+                    ProcessLookup.Found(ServerProcessTarget(handle, "mksl.lck", lockFile))
+                } else {
+                    ProcessLookup.Unverified(pid)
+                }
+            }
+        }
+
+        return ProcessLookup.Absent
+    }
+
+    /**
+     * 判断 [handle] 是不是这台服务器的服务端进程（用于 `mksl.lck` 里的 pid，防 pid 复用）。
+     *
+     * 规则：命令行里包含这台的 core.jar 绝对路径，或同时包含 `core.jar` 与服务器目录名。
+     * 拿不到命令行（`commandLine` 为空）时**判为不匹配**——宁可强停失败报错，也不误杀无关进程。
+     */
+    private fun isOwnedServerProcess(handle: ProcessHandle, pid: Long): Boolean {
+        val cmd = runCatching { handle.info().commandLine().orElse("") }.getOrDefault("")
+        if (cmd.isBlank()) {
+            warn(LOG_PREFIX, "pid $pid 拿不到命令行，无法核对归属，拒绝按该 pid 强杀")
+            return false
+        }
+        val selfJar = instance.absolutePath
+        return cmd.contains(selfJar) || (cmd.contains("core.jar") && cmd.contains(msi.msl.name))
+    }
+
+    /** 读 `mksl.lck` 里的 pid；解析失败返回 null。 */
+    private fun readLockPid(lockFile: File): Long? {
+        if (!lockFile.exists()) return null
+        return runCatching {
+            Json.parseToJsonElement(lockFile.readText())
+                .let { it as kotlinx.serialization.json.JsonObject }["pid"]
+                ?.let { it as kotlinx.serialization.json.JsonPrimitive }
+                ?.content?.toLongOrNull()
+        }.getOrNull()
+    }
+
+    /**
+     * 杀进程树。
+     *
+     * - Windows：`taskkill /F /T /PID <pid>` 杀整棵树（启动器 → 真正 java 服务端这类子进程）。
+     * - 其他平台：杀整个进程组（进程若自己成组），再用 descendants + destroyForcibly 兜底。
+     *
+     * 兜底不管平台都跑一遍 `descendants()` 清理残留子进程，最后再 destroyForcibly 根进程。
+     */
+    private fun killProcessTree(handle: ProcessHandle) {
+        val pid = handle.pid()
+        val os = System.getProperty("os.name", "").lowercase()
+        if (os.contains("win")) {
+            runCatching {
+                ProcessBuilder("taskkill", "/F", "/T", "/PID", pid.toString())
+                    .redirectErrorStream(true)
+                    .start()
+                    .inputStream.bufferedReader().use { it.readText() }
+            }.onFailure { warn(LOG_PREFIX, "taskkill pid=$pid 失败：${it.message}") }
+        } else {
+            // Unix：先杀进程组（kill -TERM -<pgid>），不行再逐个强杀
+            runCatching {
+                ProcessBuilder("kill", "-TERM", "-$pid").start().waitFor(2, TimeUnit.SECONDS)
+            }
+        }
+
+        // 兜底：先清理所有后代（先礼后兵），再动根进程
+        val descendants = runCatching { handle.descendants().toList() }.getOrDefault(emptyList())
+        descendants.reversed().forEach { child ->
+            if (child.isAlive) runCatching { child.destroy() }
+        }
+        runCatching { handle.destroy() }
+        descendants.forEach { child ->
+            if (child.isAlive) runCatching { child.destroyForcibly() }
+        }
+        if (handle.isAlive) runCatching { handle.destroyForcibly() }
+    }
+
+    private data class ServerProcessTarget(
+        val handle: ProcessHandle,
+        /** 来源：msp / mksl.lck，仅用于日志 */
+        val source: String,
+        val lockFile: File,
+    )
+
+    /** [resolveServerProcess] 的查找结果 */
+    private sealed interface ProcessLookup {
+        data class Found(val target: ServerProcessTarget) : ProcessLookup
+        /** pid 还活着，但命令行不属于这台服务器或拿不到命令行 */
+        data class Unverified(val pid: Long) : ProcessLookup
+        /** 没有活着的目标进程 */
+        object Absent : ProcessLookup
     }
 
     /**
@@ -399,19 +629,26 @@ class MCJEServer(
     fun shutdownBlocking(graceMs: Long = 20_000): Boolean {
         if (mss == ServerStatus.STOPPED) return true
 
-        val pid = mspl?.pid
-        val proc: Process? = if (::msp.isInitialized) msp else null
+        val proc: Process? = if (::msp.isInitialized && msp.isAlive) msp else null
 
-        // 接管来的服务器没有我们的 Process 对象，只能按 pid 处理
+        // 接管来的服务器没有我们的 Process 对象，只能按 mksl.lck 的 pid 处理（同样要核对归属）
         if (proc == null) {
-            val handle = pid?.let { ProcessHandle.of(it).orElse(null) }
-            if (handle == null || !handle.isAlive) {
-                runCatching { msi.msl.resolve("mksl.lck").delete() }
-                mss = ServerStatus.STOPPED
-                return true
+            val target = when (val lookup = resolveServerProcess()) {
+                is ProcessLookup.Found -> lookup.target
+                is ProcessLookup.Unverified -> {
+                    // pid 可能是被复用的无关进程：不碰它，也不清锁（留给下次启动再核对）
+                    warn(LOG_PREFIX, "${msi.msid} 关闭时 pid=${lookup.pid} 归属无法确认，跳过停机")
+                    return false
+                }
+                ProcessLookup.Absent -> {
+                    runCatching { msi.msl.resolve("mksl.lck").delete() }
+                    mss = ServerStatus.STOPPED
+                    return true
+                }
             }
-            warn(LOG_PREFIX, "${msi.msid} 无法通过 stdin 停机（接管进程），直接结束 pid=$pid")
-            runCatching { handle.destroy() }
+            val handle = target.handle
+            warn(LOG_PREFIX, "${msi.msid} 无法通过 stdin 停机（接管进程），结束进程树 pid=${handle.pid()}")
+            killProcessTree(handle)
             val exited = runCatching { handle.onExit().get(5, TimeUnit.SECONDS) }.isSuccess
             if (!exited) runCatching { handle.destroyForcibly() }
             runCatching { msi.msl.resolve("mksl.lck").delete() }
@@ -449,18 +686,14 @@ class MCJEServer(
      *
      * @since VoidLand V0 | DEV.3
      */
-    private fun requestStop(gen: Int, enforce: Boolean) {
+    private fun requestStop(gen: Int) {
         if (gen != generation.get()) return
-        if (enforce) {
-            info(LOG_PREFIX, "${msi.msid} force stopping.")
-            runCatching { msp.destroyForcibly() }
-            return
-        }
 
         val writer = stdinWriter
         if (writer == null) {
-            warn(LOG_PREFIX, "${msi.msid} stop requested but stdin is gone, force killing.")
-            runCatching { msp.destroyForcibly() }
+            // 接管来的进程没有 stdin：只能走统一的进程树强杀（不再直接碰可能未初始化的 msp）
+            warn(LOG_PREFIX, "${msi.msid} stop requested but stdin is gone, killing process tree.")
+            forceStopProcess(gen)
             return
         }
 
@@ -470,8 +703,8 @@ class MCJEServer(
         }.onSuccess {
             info(LOG_PREFIX, "${msi.msid} stop command sent. (gen=$gen)")
         }.onFailure { e ->
-            warn(LOG_PREFIX, "${msi.msid} failed to send stop, force killing: ${e.message}")
-            runCatching { msp.destroyForcibly() }
+            warn(LOG_PREFIX, "${msi.msid} failed to send stop, killing process tree: ${e.message}")
+            forceStopProcess(gen)
         }
     }
 
@@ -488,7 +721,18 @@ class MCJEServer(
 
         val gen = generation.get()
         transition(ServerStatus.RESTARTING, gen)
-        requestStop(gen, enforce = false)
+
+        if (!::msp.isInitialized) {
+            // 接管来的进程没有 Process 对象，等不了 onExit：强杀收尾后再起新的
+            scope.launch {
+                forceStopProcess(gen)
+                if (gen != generation.get()) return@launch
+                startMuServer()
+            }
+            return
+        }
+
+        requestStop(gen)
 
         scope.launch {
             runCatching { msp.onExit().get() }

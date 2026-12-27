@@ -344,6 +344,17 @@ const isRunning = computed(() => {
   return c === ServerStatusCode.RUNNING || c === ServerStatusCode.STARTING;
 });
 const isStopped = computed(() => server.value?.status === ServerStatusCode.STOPPED);
+/**
+ * 强制关闭是否可用：明确 STOPPED 或还没起进程（CREATING / PREPARING）时才禁用。
+ * ERROR / 卡在 STOPPING / 自动重启间隔（IN_ERROR）都可能有残留进程，要留给用户一键硬关。
+ */
+const canForceStop = computed(() => {
+  const c = server.value?.status;
+  return c !== undefined
+      && c !== ServerStatusCode.STOPPED
+      && c !== ServerStatusCode.CREATING
+      && c !== ServerStatusCode.PREPARING;
+});
 /** 只有真正 RUNNING 才允许发指令；STARTING 阶段控制台还没接住，后端也会拒 */
 const canCommand = computed(() => server.value?.status === ServerStatusCode.RUNNING);
 
@@ -418,7 +429,7 @@ onUnmounted(() => {
         <Button size="sm" variant="default" :disabled="!isStopped" @click="onStart">{{ t("muserver.rowMenu.start") }}</Button>
         <Button size="sm" variant="destructive" :disabled="!isRunning" @click="onStop">{{ t("muserver.rowMenu.stop") }}</Button>
         <Button size="sm" variant="outline" :disabled="!isRunning" @click="onRestart">{{ t("muserver.rowMenu.restart") }}</Button>
-        <Button size="sm" variant="destructive" @click="onForceStop">{{ t("muserver.rowMenu.forceStop") }}</Button>
+        <Button size="sm" variant="destructive" :disabled="!canForceStop" @click="onForceStop">{{ t("muserver.rowMenu.forceStop") }}</Button>
       </div>
     </div>
 
