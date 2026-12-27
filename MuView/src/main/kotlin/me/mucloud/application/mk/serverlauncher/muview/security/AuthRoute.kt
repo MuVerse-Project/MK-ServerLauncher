@@ -131,6 +131,16 @@ fun Application.initAuthRoute() {
 
             // 已登录用户设置自己的令牌;成功后旧会话全部失效(签名密钥由令牌派生)。
             post("/token") {
+                // 入口同样要查封锁:这条路上也会记失败(下面 currentToken 错),不拦就等于留了个无限试的门
+                val client = LoginThrottle.clientKey(call)
+                LoginThrottle.blockedFor(client)?.let { seconds ->
+                    call.response.headers.append(HttpHeaders.RetryAfter, seconds.toString())
+                    call.respond(
+                        HttpStatusCode.TooManyRequests,
+                        MuMsgErrPacket("Too many failed attempts, retry in ${seconds}s."),
+                    )
+                    return@post
+                }
                 if (!MuViewAuth.isAuthorized(call)) {
                     call.respond(HttpStatusCode.Unauthorized, MuMsgErrPacket("Unauthorized: MuView access token required."))
                     return@post
@@ -138,7 +148,7 @@ fun Application.initAuthRoute() {
                 val body = runCatching { call.receive<Map<String, String>>() }.getOrNull()
                 // 已经设置过令牌的情况:必须再交一次当前令牌,避免"谁碰到已登录的页面就能改掉令牌"
                 if (!MuViewAuth.isBootstrap && !MuViewAuth.verify(body?.get("currentToken")?.trim())) {
-                    LoginThrottle.recordFailure(LoginThrottle.clientKey(call))
+                    LoginThrottle.recordFailure(client)
                     call.respond(
                         HttpStatusCode.BadRequest,
                         MuMsgErrPacket("Current access token is incorrect."),
@@ -168,30 +178,8 @@ fun Application.initAuthRoute() {
  */
 private fun isLoopbackCall(call: ApplicationCall): Boolean {
     val raw = call.request.local.remoteHost
-    if (isLoopbackHost(raw)) return true
-    // 兜底:部分 JDK / 平台会把 127.0.0.1 报成 IPv6 映射形式,按地址再判一次
-    val byAddress = runCatching {
-        java.net.InetAddress.getByName(raw.trim().removePrefix("/")).isLoopbackAddress
-    }.getOrDefault(false)
-    if (!byAddress) {
-        org.slf4j.LoggerFactory.getLogger("MuViewAuth")
-            .warn("[MuView] 拒绝远程读取临时令牌,来源地址 = $raw")
-    }
-    return byAddress
-}
-
-/**
- * 判断来源地址是不是本机。
- *
- * 兼容这些写法:`127.0.0.1`、`127.0.0.2`、`::1`、`0:0:0:0:0:0:0:1`、
- * `::ffff:127.0.0.1`、`[::1]`、`localhost`,以及带前导 `/` 的形式。
- *
- * @since VoidLand V0 | DEV.1
- */
-private fun isLoopbackHost(raw: String): Boolean {
-    val host = raw.trim().removePrefix("/").removeSurrounding("[", "]").lowercase()
-    if (host.isEmpty()) return false
-    if (host == "localhost" || host == "::1" || host == "0:0:0:0:0:0:0:1") return true
-    if (host.startsWith("127.") || host.startsWith("::ffff:127.")) return true
+    if (MuViewAuth.isLoopbackAddress(raw)) return true
+    org.slf4j.LoggerFactory.getLogger("MuViewAuth")
+        .warn("[MuView] 拒绝远程读取临时令牌,来源地址 = $raw")
     return false
 }

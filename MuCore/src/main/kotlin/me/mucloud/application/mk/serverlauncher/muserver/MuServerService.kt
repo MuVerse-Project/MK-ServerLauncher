@@ -1,6 +1,7 @@
 package me.mucloud.application.mk.serverlauncher.muserver
 
 import me.mucloud.application.mk.serverlauncher.MuCoreMini.gson
+import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.warn
 import me.mucloud.application.mk.serverlauncher.mupacket.api.MuPacket
 import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgErrPacket
 import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgInfoPacket
@@ -67,7 +68,9 @@ object MuServerService {
                 MuMsgInfoPacket(gson.toJson(list), cid)
             },
             onFailure = { e ->
-                MuMsgErrPacket("Fetch versions of $typeId failed: ${e.message}", cid)
+                // 上游异常详情只写服务端日志，客户端拿概括文案
+                warn("MuServer", "Fetch versions of $typeId failed: ${e.message}")
+                MuMsgErrPacket("Fetch versions failed", cid)
             },
         )
     }

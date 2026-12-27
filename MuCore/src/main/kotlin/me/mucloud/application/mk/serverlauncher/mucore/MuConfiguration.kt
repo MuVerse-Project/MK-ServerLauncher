@@ -36,6 +36,11 @@ data class MuSettings(
      *
      * 前端与 API 同源（含反向代理）时根本不会走 CORS，所以默认空即可。
      * 只有当别的站点要调 MKSL 的 API 时才需要显式列在这里。
+     *
+     * **每条都写完整 origin**，带 scheme、不带路径，例如：
+     * `https://panel.example.com,http://192.168.1.10:5173`。
+     * 加载时会逐条解析：只接受 http / https；`*`、通配子域（`*.example.com`）、
+     * 带路径或 `?`/`#` 的写法都会被忽略并在日志里告警。
      */
     val muViewCorsOrigins: String = ""
 )

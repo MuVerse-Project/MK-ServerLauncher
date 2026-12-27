@@ -13,6 +13,7 @@ import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgEr
 import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgOKPacket
 import me.mucloud.application.mk.serverlauncher.muserver.MuServerService
 import me.mucloud.application.mk.serverlauncher.muview.MuView
+import me.mucloud.application.mk.serverlauncher.muview.security.MuViewAuth
 
 fun Application.initServerRoute() {
     routing {
@@ -28,10 +29,8 @@ fun Application.initServerRoute() {
          */
         post("muclose") {
             // 这条等于远程关服务:令牌一旦泄露就能被顺手关掉,所以只认本机来源。
-            val from = call.request.local.remoteHost.trim().removePrefix("/").removeSurrounding("[", "]").lowercase()
-            val loopback = from == "localhost" || from == "::1" || from == "0:0:0:0:0:0:0:1" ||
-                from.startsWith("127.") || from.startsWith("::ffff:127.") ||
-                runCatching { java.net.InetAddress.getByName(from).isLoopbackAddress }.getOrDefault(false)
+            // 只做字面量判断(不调 InetAddress.getByName,避免把输入当主机名去解析)。
+            val loopback = MuViewAuth.isLoopbackAddress(call.request.local.remoteHost)
             if (!loopback) {
                 org.slf4j.LoggerFactory.getLogger("MuView")
                     .warn("[MuView] 拒绝远程关闭请求 来源={}", call.request.local.remoteHost)
