@@ -74,6 +74,65 @@ class MCJEServer(
     // MuServer Startup Config（可在 STOPPED 状态下被设置页替换）
     var mssc: StartupConfig,
 ){
+
+    companion object {
+        /** 服务器名长度上限。 */
+        const val MAX_NAME_LENGTH: Int = 64
+
+        /** 名字里一律不许出现的字符：路径分隔符、盘符冒号，以及 Windows 文件名禁用字符。 */
+        private val ILLEGAL_NAME_CHARS: Set<Char> = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
+
+        /**
+         * 校验服务器名（**允许中文和普通空格**，别拿 `^[A-Za-z]` 之类把中文名挡掉）。
+         *
+         * 服务器名会被直接拼成 `servers/<name>` 目录，所以：
+         * - 非 null、trim 后非空、长度不超过 [MAX_NAME_LENGTH]；
+         * - 不含 `/`、`\`、`:`（路径分隔符与盘符冒号）、控制字符（`0x00..0x1F`）及 Windows 禁用字符；
+         * - 不等于 `.` / `..`，不以 `.` 结尾（Windows 目录规范），不含连续的 `..`。
+         *
+         * 末尾空格的判断留在 trim 之后（trim 已去掉首尾空白），所以不会误放行 `"name "` 这种写法。
+         *
+         * @since VoidLand V0 | DEV.2
+         * @author Mu_Mu
+         */
+        fun isValidServerName(raw: String?): Boolean {
+            val name = raw?.trim() ?: return false
+            if (name.isEmpty() || name.length > MAX_NAME_LENGTH) return false
+            if (name == "." || name == "..") return false
+            if (name.endsWith(".")) return false
+            if (".." in name) return false
+            if (name.any { it in ILLEGAL_NAME_CHARS || it.code < 0x20 || it.code == 0x7f }) return false
+            return true
+        }
+
+        /**
+         * 把服务器名解析成服务器目录，解析时上两道锁：
+         * 1. 名字本身必须过 [isValidServerName]；
+         * 2. 取 `canonicalFile` 之后再断言它落在服务器根目录之内（防 `..`、符号链接、盘符切换）。
+         *
+         * @throws IllegalArgumentException 名字非法，或解析出来的目录跑到服务器根目录外面
+         * @since VoidLand V0 | DEV.2
+         * @author Mu_Mu
+         */
+        fun resolveServerDir(name: String): File {
+            require(isValidServerName(name)) { "Invalid server name: $name" }
+            val base = MuCoreMini.getMuCoreConfig().getServerFolder().canonicalFile
+            val dir = File(base, name.trim()).canonicalFile
+            require(isInside(base, dir)) { "Server folder escapes server root: $name" }
+            return dir
+        }
+
+        /** 这个目录是否在服务器根目录之内（删除等破坏性操作的兜底判断）。 */
+        fun isInsideServerFolder(dir: File): Boolean {
+            val base = runCatching { MuCoreMini.getMuCoreConfig().getServerFolder().canonicalFile }.getOrNull()
+                ?: return false
+            return runCatching { isInside(base, dir.canonicalFile) }.getOrDefault(false)
+        }
+
+        private fun isInside(base: File, target: File): Boolean =
+            target.path.startsWith(base.path + File.separator)
+    }
+
     // MuServer Core File
     private val instance: File = msi.msl.resolve("core.jar")
 
@@ -1061,7 +1120,8 @@ class MCJEServer(
         @Contextual val type: MCJEServerType,
         var desc: String,
         @Contextual var env: JavaEnvironment,
-        @Contextual val msl: File = MuCoreMini.getMuCoreConfig().getServerFolder().resolve(name)
+        // 走统一的安全解析：名字非法 / 目录跑到 servers 外面会直接抛 IllegalArgumentException
+        @Contextual val msl: File = resolveServerDir(name)
     )
 
     @Serializable

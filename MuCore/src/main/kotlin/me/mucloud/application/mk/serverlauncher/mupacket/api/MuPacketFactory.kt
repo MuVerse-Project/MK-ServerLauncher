@@ -67,9 +67,11 @@ object MuPacketFactory {
             val data = raw["MP_DATA"].asJsonObject
             return type.fromData(data, cid).also { callListeners(type, it) }
         }catch (e: Exception){
-            warn("MuPacketFactory", "Deserialize failed: ${e.message}")
+            // 异常详情只进服务端日志：里面可能带内部类名、路径、上游报错，
+            // 回给客户端的只有一句固定文案（协议结构不变，仍是 MuMsgErrPacket）。
+            warn("MuPacketFactory", "Deserialize failed (${e::class.java.simpleName}): ${e.message}")
             return MuMsgErrPacket(
-                "Invalid packet: ${e.message}",
+                "Failed to process packet",
                 requestCid ?: Random.nextCallId(),
             )
         }

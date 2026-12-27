@@ -248,6 +248,16 @@ object ServerPool {
     fun validate(ms: MCJEServer): MuStateResult {
         val msi = ms.msi
         val port = ms.mssc.port
+
+        // 名字先过一遍：它会被拼成 servers/<name> 目录，非法字符 / .. 一律不许落盘
+        if (!MCJEServer.isValidServerName(msi.name)) {
+            return MuStateResult(false, "Invalid server name: ${msi.name}")
+        }
+        // 目录必须落在服务器根目录里（纵深防御：即便 msl 是外部带进来的也不放过）
+        if (!MCJEServer.isInsideServerFolder(msi.msl)) {
+            return MuStateResult(false, "Server folder is outside the server root: ${msi.msl}")
+        }
+
         val hasSameMsid: Boolean = Pool.find { msi.msid == it.msi.msid } != null
         val hasSameName: Boolean = Pool.find { msi.name == it.msi.name } != null
         val hasSameLocation: Boolean = Pool.find { msi.msl == it.msi.msl } != null
@@ -290,8 +300,12 @@ object ServerPool {
         cancelledCreate.add(msid)
         Pool.remove(target)
         createProgress.remove(msid)
-        runCatching { target.msi.msl.deleteRecursively() }
-            .onFailure { warn(LOG_PREFIX, "Cleanup cancelled $msid failed: ${it.message}") }
+        if (MCJEServer.isInsideServerFolder(target.msi.msl)) {
+            runCatching { target.msi.msl.deleteRecursively() }
+                .onFailure { warn(LOG_PREFIX, "Cleanup cancelled $msid failed: ${it.message}") }
+        } else {
+            warn(LOG_PREFIX, "Refuse to clean up $msid: folder is outside the server root")
+        }
         // 标记留一会儿：部署线程可能正卡在下载回调里，立刻清掉它就看不见了
         java.util.concurrent.CompletableFuture.runAsync {
             Thread.sleep(2000)
@@ -317,6 +331,10 @@ object ServerPool {
         val target = callback.value!!
         if (target.mss != ServerStatus.STOPPED && target.mss != ServerStatus.ERROR) {
             return MuStateResult(false, "Stop the server before deleting it: $msid (${target.mss.name})")
+        }
+        // 删目录前再确认一次它确实在服务器根目录里，别被带歪的 msl 删到别处去
+        if (!MCJEServer.isInsideServerFolder(target.msi.msl)) {
+            return MuStateResult(false, "Refuse to delete a folder outside the server root: $msid")
         }
         runCatching { target.msi.msl.deleteRecursively() }
             .onFailure { return MuStateResult(false, "Delete $msid failed: ${it.message}") }
@@ -372,7 +390,18 @@ object ServerPool {
                     warn(LOG_PREFIX, "Skipped")
                 }else{
                     info(LOG_PREFIX, "Introspecting Server Description >> $f")
-                    val ms = gson.fromJson(FileReader(target, StandardCharsets.UTF_8), object: TypeToken<MCJEServer>() {})
+                    // 单条坏配置不能连累整轮扫描：名字非法（目录名带 .. / 越界）时解析会抛异常，跳过这一台就好
+                    val ms = runCatching {
+                        gson.fromJson(FileReader(target, StandardCharsets.UTF_8), object: TypeToken<MCJEServer>() {})
+                    }.getOrNull()
+                    if (ms == null) {
+                        warn(LOG_PREFIX, "Skipped invalid server description in $f")
+                        return@fl
+                    }
+                    if (!MCJEServer.isInsideServerFolder(ms.msi.msl)) {
+                        warn(LOG_PREFIX, "Skipped ${ms.msi.msid}: server folder is outside the server root")
+                        return@fl
+                    }
                     // 扫完顺手看看这台是不是在上次退出时还在跑：是的话接管过来，别当成 STOPPED
                     runCatching { ms.adoptRunningProcess() }
                         .onFailure { warn(LOG_PREFIX, "Adopt ${ms.msi.msid} failed: ${it.message}") }
