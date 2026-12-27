@@ -80,7 +80,8 @@ let tsk = -1;
  * 创建进度。
  *
  * 新建服务器时弹窗提交完就关、直接跳到这里，部署在后台跑，所以进度只能在这页看。
- * 只在「创建中 / 创建失败」时拉，创建完成后不再轮询，那一块也随之消失（2026-12-08 改的流程）。
+ * 只在「创建中 / 创建失败」时拉，创建完成后不再轮询，那一块随之折叠收起（2026-12-08 改的流程）。
+ * 收起动画期间 createProgress 还要留着渲染内容，过渡结束后再清（见 clearProgressIfCollapsed）。
  */
 const createProgress = ref<MuCreateProgress | null>(null);
 /** 展开着日志框的步骤 id（点已完成的步骤切换） */
@@ -108,8 +109,46 @@ const isCreating = computed(() => {
 
 const createFailed = computed(() => !!createProgress.value?.error);
 
-/** 这整块要不要出现：创建中 / 刚完成 / 失败 三种情况 */
-const showCreateCard = computed(() => isCreating.value || createJustDone.value || createFailed.value);
+/** 是否已经被手动收起（收起按钮）：失败卡片本来常驻，靠它平滑收掉 */
+const createDismissed = ref(false);
+
+/**
+ * 收起时为过渡期间保住卡片内容：
+ * 刚完成（createJustDone 已归 false）时标题/图标会掉回「失败」分支，折叠的那几百毫秒里要显示「已完成」。
+ * 判定：进度里的 stage 已是 done 且不是失败，此时即使 createJustDone 已是 false 也按完成态渲染。
+ */
+const createDoneVisual = computed(() =>
+    createJustDone.value
+    || (!isCreating.value && !createFailed.value && createProgress.value?.stage === "done"));
+
+/** 这整块要不要出现：创建中 / 刚完成 / 失败（未手动收起）三种情况 */
+const showCreateCard = computed(() => !createDismissed.value && (isCreating.value || createJustDone.value || createFailed.value));
+
+/**
+ * 折叠动画的收尾判据：卡已隐藏但进度数据还在，就等动画结束后清掉。
+ *
+ * 清掉的瞬间可能正好又开始了新一轮创建（进度已换成新的一份），所以清之前再判一次是否真的收起态。
+ * 失败卡片收起时 error 还在，createFailed 仍为 true 是正常的——那时只看显示标志。
+ */
+let clearingTimer = -1;
+
+const clearProgressIfCollapsed = () => {
+  if (clearingTimer !== -1) {
+    clearTimeout(clearingTimer);
+    clearingTimer = -1;
+  }
+  if (showCreateCard.value || isCreating.value) return;
+  createProgress.value = null;
+};
+/** after-leave 的兜底：过渡事件万一被中断/吞掉，定时器兜住 */
+const COLLAPSE_MS = 450;
+const scheduleProgressClear = () => {
+  if (clearingTimer !== -1) clearTimeout(clearingTimer);
+  clearingTimer = window.setTimeout(() => {
+    clearingTimer = -1;
+    clearProgressIfCollapsed();
+  }, COLLAPSE_MS + 60);
+};
 
 /**
  * 下载阶段的一行摘要：已下载 / 总量 · 速度 · 剩余时间。
@@ -236,6 +275,7 @@ const mergeCreateSteps = (steps: MuCreateProgress["steps"] | undefined) => {
 const loadCreateProgress = async () => {
   const p = await fetchCreateProgress(msid);
   if (p) {
+    createDismissed.value = false;
     createProgress.value = p;
     mergeCreateSteps(p.steps);
   }
@@ -246,6 +286,10 @@ const loadCreateProgress = async () => {
 const onCancelCreate = async () => {
   await cancelCreateMuServer(msid);
   stopCreatePolling();
+  if (doneTimer !== -1) {
+    clearTimeout(doneTimer);
+    doneTimer = -1;
+  }
   createProgress.value = null;
   await router.push("/server");
 };
@@ -254,24 +298,32 @@ const onCancelCreate = async () => {
  * 标记「刚创建完」。
  *
  * 保留 4 秒：一秒太短看着像闪一下就没了，太久又占地方。
- * 这期间进度条停在 100%、标题显示「创建完成」，之后再整块收起。
+ * 这期间进度条停在 100%、标题显示「创建完成」，然后开始平滑折叠收起；
+ * 进度数据等折叠过渡结束（@after-leave）再清。
  */
 const CREATE_DONE_HOLD_MS = 4000;
 
-/** 手动收起这块：失败时靠它，不然一直挂着 */
+/**
+ * 手动收起这块：失败时靠它，不然一直挂着。
+ * 只先关掉显示标志，createProgress 留给折叠动画用，过渡结束后统一清。
+ */
 const dismissCreateCard = () => {
+  createDismissed.value = true;
   createJustDone.value = false;
-  createProgress.value = null;
+  if (doneTimer !== -1) {
+    clearTimeout(doneTimer);
+    doneTimer = -1;
+  }
 };
 
 const markCreateDone = () => {
+  createDismissed.value = false;
   createJustDone.value = true;
   if (doneTimer !== -1) clearTimeout(doneTimer);
   doneTimer = window.setTimeout(() => {
     createJustDone.value = false;
     doneTimer = -1;
-    // 展示完就把进度档清掉，下次进来不会再闪出这块
-    createProgress.value = null;
+    // 展开态 -> 折叠态，给 Transition 留足时长；清数据在 after-leave 里
   }, CREATE_DONE_HOLD_MS);
 };
 
@@ -287,7 +339,7 @@ const startCreatePolling = () => {
   createTimer = window.setInterval(async () => {
     const p = await loadCreateProgress();
     if (!p) return;
-    // 刚创建完：刷新列表让状态从 CREATING 变过去，留几秒展示「已完成」，再整块收起
+    // 刚创建完：刷新列表让状态从 CREATING 变过去，留几秒展示「已完成」，再平滑折叠收起
     if (p.stage === "done") {
       stopCreatePolling();
       markCreateDone();
@@ -368,6 +420,14 @@ onMounted(async () => {
 onUnmounted(() => {
   logScrollEl?.removeEventListener("scroll", onLogScroll);
   logScrollEl = null;
+  if (doneTimer !== -1) {
+    clearTimeout(doneTimer);
+    doneTimer = -1;
+  }
+  if (clearingTimer !== -1) {
+    clearTimeout(clearingTimer);
+    clearingTimer = -1;
+  }
 });
 
 /**
@@ -499,21 +559,37 @@ onUnmounted(() => {
     </div>
 
     <!--
-      创建进度：只在「创建中 / 创建失败」时出现，创建完就整块消失。
+      创建进度：只在「创建中 / 创建失败」时出现，创建完平滑折叠收起。
       新建服务器的弹窗提交完就关了，用户是被直接带到这里的，所以进度必须在这儿。
 
       视觉上用 AI Elements 的 Loader（转圈的等待提示），步骤区随内容自然伸缩，上限 22rem 再自己滚。
       创建流水不再单独展示，已合并进下方日志区。
+
+      收起动效：外层 grid 容器负责 1fr -> 0fr 高度折叠（同时淡出 + 轻微位移），
+      内层 overflow-hidden 裁掉内容；padding 留在 Card 自身上（被裁在 0fr 的那格里，不跳变）。
+      折叠期间 createProgress 保留，过渡结束（after-leave）再清。
     -->
-    <Card v-if="showCreateCard" class="flex max-h-[22rem] min-h-0 flex-col gap-0 overflow-hidden py-3 px-4">
+    <Transition
+      enter-active-class="grid transition-[grid-template-rows,opacity,transform] duration-[450ms] ease-[cubic-bezier(0.4,0,0.2,1)]"
+      enter-from-class="grid-rows-[0fr] opacity-0 -translate-y-1"
+      enter-to-class="grid-rows-[1fr] opacity-100 translate-y-0"
+      leave-active-class="grid transition-[grid-template-rows,opacity,transform] duration-[450ms] ease-[cubic-bezier(0.4,0,0.2,1)] pointer-events-none"
+      leave-from-class="grid-rows-[1fr] opacity-100 translate-y-0"
+      leave-to-class="grid-rows-[0fr] opacity-0 -translate-y-1"
+      @after-leave="scheduleProgressClear"
+      @leave-cancelled="clearProgressIfCollapsed"
+    >
+      <div v-if="showCreateCard" class="grid grid-rows-[1fr]">
+        <div class="min-h-0 overflow-hidden">
+          <Card class="flex max-h-[22rem] min-h-0 flex-col gap-0 overflow-hidden py-3 px-4">
       <!-- 标题行：左边是状态图标与文字，右边是「取消创建」或「收起」 -->
       <div class="flex shrink-0 items-center gap-2">
         <Loader v-if="isCreating" class="size-4 text-muted-foreground"/>
-        <CircleCheck v-else-if="createJustDone" class="size-4 text-emerald-600"/>
+        <CircleCheck v-else-if="createDoneVisual" class="size-4 text-emerald-600"/>
         <CircleX v-else class="size-4 text-destructive"/>
-        <span class="font-bold" :class="{'text-emerald-600': createJustDone}">
+        <span class="font-bold" :class="{'text-emerald-600': createDoneVisual}">
           {{
-            createJustDone ? t("muserver.detail.createDone")
+            createDoneVisual ? t("muserver.detail.createDone")
                 : createFailed ? t("muserver.detail.createFailed")
                     : t("muserver.detail.creating")
           }}
@@ -628,7 +704,10 @@ onUnmounted(() => {
       <p v-if="createFailed" class="mt-2 shrink-0 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
         {{ createProgress?.error }}
       </p>
-    </Card>
+          </Card>
+        </div>
+      </div>
+    </Transition>
 
     <div v-if="server" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
       <Card class="gap-1 py-3 px-3">
