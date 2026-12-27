@@ -1,6 +1,7 @@
 package me.mucloud.application.mk.serverlauncher.muserver
 
 import me.mucloud.application.mk.serverlauncher.MuCoreMini.gson
+import me.mucloud.application.mk.serverlauncher.mucore.external.MuLogger.warn
 import me.mucloud.application.mk.serverlauncher.mupacket.api.MuPacket
 import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgErrPacket
 import me.mucloud.application.mk.serverlauncher.mupacket.mucore.internal.MuMsgInfoPacket
@@ -67,7 +68,9 @@ object MuServerService {
                 MuMsgInfoPacket(gson.toJson(list), cid)
             },
             onFailure = { e ->
-                MuMsgErrPacket("Fetch versions of $typeId failed: ${e.message}", cid)
+                // 上游异常详情只写服务端日志，客户端拿概括文案
+                warn("MuServer", "Fetch versions of $typeId failed: ${e.message}")
+                MuMsgErrPacket("Fetch versions failed", cid)
             },
         )
     }
@@ -217,12 +220,26 @@ object MuServerService {
         }
     }
 
-    // TODO: Unstable in ServerPool & MCJEServer
+    /**
+     * 停止 / 强制停止：按 [MCJEServer.stopMuServer] 的真实执行结果回包。
+     *
+     * 以前不管成没成功一律回 OK，前端看不到失败、强停按钮也一直亮着像没反应。
+     *
+     * @author Mu_Mu
+     */
     fun stopMuServer(msid: String, enforce: Boolean, cid: Long = Random.nextCallId()): MuPacket{
         val callback = ServerPool.getMuServer(msid)
         return if(callback.isOk){
-            callback.value!!.stopMuServer(enforce)
-            MuMsgOKPacket("MuServer Stopped", cid)
+            val server = callback.value!!
+            val done = server.stopMuServer(enforce)
+            if (done) {
+                MuMsgOKPacket(if (enforce) "MuServer Force Stopped" else "MuServer Stopped", cid)
+            } else {
+                MuMsgErrPacket(
+                    "MuServer ${if (enforce) "Force Stop" else "Stop"} Failed: not stopped (status=${server.mss.name})",
+                    cid
+                )
+            }
         }else{
             MuMsgErrPacket("MuServer Stop Failed: ${callback.msg}", cid)
         }

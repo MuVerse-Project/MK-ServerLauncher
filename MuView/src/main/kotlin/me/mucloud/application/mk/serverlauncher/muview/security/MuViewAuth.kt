@@ -52,8 +52,8 @@ object MuViewAuth {
     /** 会话有效期:12 小时。 */
     const val SESSION_MAX_AGE_SECONDS: Int = 12 * 60 * 60
 
-    /** 用户自定义令牌的最小长度。 */
-    const val MIN_TOKEN_LENGTH: Int = 10
+    /** 用户自定义令牌的最小长度；12 位纯数字几小时就能爆破，提到 16 位并限制字符集。 */
+    const val MIN_TOKEN_LENGTH: Int = 16
 
     private val logger = LoggerFactory.getLogger(MuViewAuth::class.java)
 
@@ -213,12 +213,61 @@ object MuViewAuth {
         if (header != null && header.startsWith("Bearer ", ignoreCase = true)) {
             if (verify(header.substring("Bearer ".length).trim())) return true
         }
-        // 2) 查询参数:给不支持自定义请求头的客户端(浏览器 WebSocket、curl)留的口子
-        val queryToken = call.request.queryParameters["token"]
-        if (queryToken != null && verify(queryToken)) return true
+        // 2) 查询参数:只给 WebSocket 握手用 —— 浏览器 WebSocket 无法自定义请求头。
+        //    普通 HTTP 请求不认 ?token=:令牌会落进访问日志、浏览器历史和 Referer,能走请求头就别走查询串。
+        val isWebSocket = call.request.headers[HttpHeaders.Upgrade]?.equals("websocket", ignoreCase = true) == true
+        if (isWebSocket) {
+            val queryToken = call.request.queryParameters["token"]
+            if (queryToken != null && verify(queryToken)) return true
+        }
         // 3) 兼容旧的会话 Cookie(现在不再签发,仅保留读取能力)
         val session = call.sessions.get<MuViewSession>() ?: return false
         return session.fingerprint == currentFingerprint
+    }
+
+    /**
+     * 判断来源地址是不是本机(纯字面量判断,**不做 DNS 解析**)。
+     *
+     * 以前这里用 `InetAddress.getByName(raw)` 兜底:那一步会把输入当主机名去解析,
+     * 既可能触发 DNS 请求(慢、还会被网络策略影响),又让"地址判断"变成不可控的输入面。
+     * 现在只认字面写法,匹配不上就当远程处理:
+     *
+     * - `localhost`(大小写不敏感)
+     * - 字面 IPv4 回环 `127.x.x.x`(严格 4 段 0-255 数字,不接受前导零的八进制写法)
+     * - 字面 IPv6 回环 `::1` 及其完整展开 `0:0:0:0:0:0:0:1`
+     * - IPv4 映射的 IPv6 回环 `::ffff:127.x.x.x`
+     *
+     * 允许前后空白、前导 `/`(JDK 有时会带)与 IPv6 方括号 `[]`。
+     *
+     * @since VoidLand V0 | DEV.2
+     */
+    fun isLoopbackAddress(raw: String): Boolean {
+        val host = raw.trim()
+            .removePrefix("/")
+            .removeSurrounding("[", "]")
+            .trim()
+            .lowercase()
+        if (host.isEmpty()) return false
+        if (host == "localhost" || host == "::1" || host == "0:0:0:0:0:0:0:1") return true
+        if (host.startsWith("::ffff:")) return isLoopbackIpv4Literal(host.removePrefix("::ffff:"))
+        return isLoopbackIpv4Literal(host)
+    }
+
+    /** 字面 IPv4 回环判断:`127` 开头、严格 4 段、每段 0-255 且无前导零。 */
+    private fun isLoopbackIpv4Literal(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val nums = IntArray(4)
+        for (i in 0 until 4) {
+            val part = parts[i]
+            if (part.isEmpty() || part.length > 3) return false
+            if (part.length > 1 && part[0] == '0') return false
+            if (!part.all { it in '0'..'9' }) return false
+            val n = part.toIntOrNull() ?: return false
+            if (n !in 0..255) return false
+            nums[i] = n
+        }
+        return nums[0] == 127
     }
 }
 
@@ -237,6 +286,9 @@ object LoginThrottle {
     private const val WINDOW_MS: Long = 10 * 60 * 1000
     private const val BLOCK_MS: Long = 60 * 1000
 
+    /** 计数器表容量上限:超过就清过期、再不够淘汰最旧记录,免得被换着身份刷爆内存。 */
+    private const val MAX_STATES: Int = 10_000
+
     private data class State(var failures: Int, var firstFailureAt: Long, var blockedUntil: Long)
 
     private val states: MutableMap<String, State> = java.util.concurrent.ConcurrentHashMap()
@@ -252,16 +304,19 @@ object LoginThrottle {
     /** 记录一次失败;达到阈值则封锁。 */
     fun recordFailure(clientKey: String) {
         val now = System.currentTimeMillis()
+        if (states.size >= MAX_STATES) trimStates(now)
         val state = states[clientKey]
         if (state == null || now - state.firstFailureAt > WINDOW_MS) {
             states[clientKey] = State(1, now, 0)
             return
         }
-        state.failures += 1
-        if (state.failures >= MAX_FAILURES) {
-            state.blockedUntil = now + BLOCK_MS
-            state.failures = 0
-            state.firstFailureAt = now
+        synchronized(state) {
+            state.failures += 1
+            if (state.failures >= MAX_FAILURES) {
+                state.blockedUntil = now + BLOCK_MS
+                state.failures = 0
+                state.firstFailureAt = now
+            }
         }
     }
 
@@ -270,13 +325,43 @@ object LoginThrottle {
         states.remove(clientKey)
     }
 
-    /** 来源标识:优先取反代头,否则用连接地址。 */
-    fun clientKey(call: ApplicationCall): String {
-        val forwarded = call.request.headers["X-Forwarded-For"]
-            ?.split(',')
-            ?.firstOrNull()
-            ?.trim()
-        if (!forwarded.isNullOrBlank()) return forwarded
-        return call.request.local.remoteHost
+    /**
+     * 清理计数器表,把大小压回上限以内。
+     *
+     * 1. 先摘掉已经过期(窗口已过且不在封锁中)的记录;
+     * 2. 还超上限就按首次失败时间从旧到新淘汰未封禁记录,最后才动仍在封禁中的记录。
+     *    一次多清一点(降到上限的九成),免得每次请求都来做一遍全量扫描。
+     */
+    private fun trimStates(now: Long) {
+        val target = MAX_STATES * 9 / 10
+        states.entries
+            .filter { (_, s) -> s.blockedUntil <= now && now - s.firstFailureAt > WINDOW_MS }
+            .map { it.key }
+            .forEach { states.remove(it) }
+        if (states.size <= target) return
+
+        val ordered = states.entries
+            .map { it.key to it.value.firstFailureAt }
+            .sortedBy { it.second }
+        for ((key, _) in ordered) {
+            if (states.size <= target) return
+            val s = states[key] ?: continue
+            synchronized(s) {
+                if (s.blockedUntil <= now) states.remove(key, s)
+            }
+        }
+        for ((key, _) in ordered) {
+            if (states.size <= target) return
+            states.remove(key)
+        }
     }
+
+    /**
+     * 来源标识:只取直连对端地址([ApplicationRequest.local] 的 remoteHost)。
+     *
+     * 以前优先读 `X-Forwarded-For` 的第一个值 —— 这个头由客户端随便填,
+     * 攻击者每次换个值既能绕过「5 次/10 分钟封锁」,又能把 counters 表无上限撑大。
+     * 真挂在可信反向代理后面时,需要另行显式配置可信代理再采信该头;在那之前一律按直连对端计。
+     */
+    fun clientKey(call: ApplicationCall): String = call.request.local.remoteHost
 }

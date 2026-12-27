@@ -13,6 +13,7 @@ import me.mucloud.application.mk.serverlauncher.mucore.external.SystemMonitor
 import me.mucloud.application.mk.serverlauncher.mupacket.api.ExecutableMuPacket
 import me.mucloud.application.mk.serverlauncher.mupacket.api.MuPacketFactory
 import me.mucloud.application.mk.serverlauncher.muserver.ServerPool
+import me.mucloud.application.mk.serverlauncher.muview.MUVIEW_WS_MAX_FRAME_BYTES
 import me.mucloud.application.mk.serverlauncher.muview.gson
 
 fun Application.initWebSocket() {
@@ -55,6 +56,17 @@ fun Application.initWebSocket() {
             try {
                 for (raw in incoming) {
                     if (raw !is Frame.Text) continue
+                    // 兜底：帧上限已经在 WebSockets 插件里设了，这里再看一次原始字节数，
+                    // 超限直接断开，不把超大 payload 交给 JSON 解析（不让它吃内存、也不往日志里刷）。
+                    if (raw.data.size > MUVIEW_WS_MAX_FRAME_BYTES) {
+                        log.warn(
+                            "WebSocket [Server] frame too large ({} bytes > {}), closing",
+                            raw.data.size,
+                            MUVIEW_WS_MAX_FRAME_BYTES,
+                        )
+                        close(CloseReason(CloseReason.Codes.TOO_BIG, "Frame too large"))
+                        break
+                    }
                     val parsed = runCatching {
                         // 直接把帧里的文本当 JSON 解析。
                         // 以前是 gson.toJsonTree(raw.readText())：readText() 给的是 String，
